@@ -54,11 +54,14 @@ export const customerAPI = {
 // ==================== 3. BILL APIs ====================
 export const billAPI = {
   create: (data) => api.post("/bills/create", data), // { customer_id, bill_number, bill_date, amount, received, remarks }
-  search: (params) => api.get("/bills/search", { params }), // { q, status, date_from, date_to, min_amount, max_amount, page, limit }
+  search: (params) => api.get("/bills/search", { params }), // { q, status, customer_id, date_from, date_to, min_amount, max_amount, page, limit }
+  getByCustomer: (customerId, params = {}) =>
+    api.get("/bills/search", { params: { customer_id: customerId, ...params } }),
 };
 
 // ==================== 4. BILL DOCUMENT APIs ====================
 export const documentAPI = {
+
   upload: (billId, formData) =>
     api.post(`/documents/bills/${billId}`, formData, {
       headers: { "Content-Type": "multipart/form-data" },

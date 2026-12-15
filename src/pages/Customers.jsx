@@ -118,15 +118,23 @@ export default function Customers() {
   // ==================== VIEW CUSTOMER & S3 DOCUMENTS ====================
   const getBillId = (bill) => bill?.bill_id || bill?.id;
 
-  const loadDocumentsForBill = async (bill) => {
+  const loadDocumentsForBill = async (bill, forceRefresh = false) => {
     const billId = getBillId(bill);
     setSelectedBill(bill);
-    setDocuments([]);
     setSelectedFile(null);
     setDocName("");
     setDocDate(new Date().toISOString().split("T")[0]);
     setDocError("");
     setDocSuccess("");
+
+    // Use embedded documents from billAPI.getByCustomer if already loaded
+    if (!forceRefresh && Array.isArray(bill.documents)) {
+      setDocuments(bill.documents);
+      setLoadingDocs(false);
+      return;
+    }
+
+    setDocuments([]);
     setLoadingDocs(true);
 
     try {
@@ -151,14 +159,8 @@ export default function Customers() {
     setLoadingCustomerBills(true);
 
     try {
-      const res = await billAPI.search({ q: customer.customer_name });
-      const allBills = res.data.bills || res.data.data || [];
-      const matched = allBills.filter(
-        (b) =>
-          Number(b.customer_id) === Number(customer.id) ||
-          (b.customer_name || "").toLowerCase() ===
-            (customer.customer_name || "").toLowerCase()
-      );
+      const res = await billAPI.getByCustomer(customer.id);
+      const matched = res.data.bills || res.data.data || [];
       setCustomerBills(matched);
 
       // Automatically load S3 documents for the first bill if available
@@ -206,8 +208,15 @@ export default function Customers() {
       const fileInput = document.getElementById("cust-s3-doc-input");
       if (fileInput) fileInput.value = "";
 
+      // Fetch updated document list and sync it into customerBills state
       const listRes = await documentAPI.listByBill(billId);
-      setDocuments(listRes.data.documents || listRes.data.data || []);
+      const updatedDocs = listRes.data.documents || listRes.data.data || [];
+      setDocuments(updatedDocs);
+      setCustomerBills((prev) =>
+        prev.map((b) =>
+          getBillId(b) === billId ? { ...b, documents: updatedDocs } : b
+        )
+      );
     } catch (err) {
       setDocError(
         err.response?.data?.message ||

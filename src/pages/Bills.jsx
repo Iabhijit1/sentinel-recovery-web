@@ -238,7 +238,7 @@ export default function Bills() {
     }).format(num);
   };
 
-  const getStatusBadge = (bill) => {
+    const getStatusBadge = (bill) => {
     const amount = Number(bill.amount || 0);
     const received = Number(bill.received || 0);
     const status = (bill.status || "").toLowerCase();
@@ -250,7 +250,11 @@ export default function Bills() {
         </span>
       );
     }
-    if (status === "partial" || (received > 0 && received < amount)) {
+    if (
+      status === "partially_paid" ||
+      status === "partial" ||
+      (received > 0 && received < amount)
+    ) {
       return (
         <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-medium">
           Partial
@@ -263,6 +267,7 @@ export default function Bills() {
       </span>
     );
   };
+
 
   return (
     <div className="space-y-6">
@@ -324,7 +329,7 @@ export default function Bills() {
               className="pl-10 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
             />
           </div>
-          <button
+                    <button
             type="submit"
             className="px-4 py-2 rounded-lg bg-sentinel-dark text-white text-sm font-medium hover:bg-gray-800 cursor-pointer"
           >
@@ -353,7 +358,7 @@ export default function Bills() {
         >
           <option value="">All Payment Statuses</option>
           <option value="pending">Pending</option>
-          <option value="partial">Partially Paid</option>
+          <option value="partially_paid">Partially Paid</option>
           <option value="paid">Paid</option>
         </select>
       </div>
