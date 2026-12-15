@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   Search,
   UserPlus,
@@ -9,8 +9,15 @@ import {
   AlertCircle,
   CheckCircle2,
   X,
+  ArrowLeft,
+  Eye,
+  FileText,
+  Upload,
+  ExternalLink,
+  Loader2,
+  Paperclip,
 } from "lucide-react";
-import { customerAPI } from "../services/api";
+import { customerAPI, billAPI, documentAPI } from "../services/api";
 
 export default function Customers() {
   const [customers, setCustomers] = useState([]);
@@ -18,7 +25,7 @@ export default function Customers() {
   const [loading, setLoading] = useState(true);
   const [pagination, setPagination] = useState({ total: 0, page: 1, totalPages: 1 });
 
-  // Modal & Form State
+  // Add Customer Modal State
   const [showModal, setShowModal] = useState(false);
   const [formData, setFormData] = useState({
     customer_name: "",
@@ -29,6 +36,25 @@ export default function Customers() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
+
+  // Selected Customer Detail & S3 Documents View State
+  const [viewingCustomer, setViewingCustomer] = useState(null);
+  const [customerBills, setCustomerBills] = useState([]);
+  const [selectedBill, setSelectedBill] = useState(null);
+  const [loadingCustomerBills, setLoadingCustomerBills] = useState(false);
+
+  // S3 Document State
+  const [documents, setDocuments] = useState([]);
+  const [loadingDocs, setLoadingDocs] = useState(false);
+  const [selectedFile, setSelectedFile] = useState(null);
+  const [docName, setDocName] = useState("");
+  const [docDate, setDocDate] = useState(new Date().toISOString().split("T")[0]);
+  const [uploadingDoc, setUploadingDoc] = useState(false);
+  const [docError, setDocError] = useState("");
+  const [docSuccess, setDocSuccess] = useState("");
+  const [openingDocId, setOpeningDocId] = useState(null);
+
+  const hasFetched = useRef(false);
 
   const fetchCustomers = async (q = "", page = 1) => {
     setLoading(true);
@@ -46,6 +72,8 @@ export default function Customers() {
   };
 
   useEffect(() => {
+    if (hasFetched.current) return;
+    hasFetched.current = true;
     fetchCustomers();
   }, []);
 
@@ -87,6 +115,373 @@ export default function Customers() {
     }
   };
 
+  // ==================== VIEW CUSTOMER & S3 DOCUMENTS ====================
+  const getBillId = (bill) => bill?.bill_id || bill?.id;
+
+  const loadDocumentsForBill = async (bill) => {
+    const billId = getBillId(bill);
+    setSelectedBill(bill);
+    setDocuments([]);
+    setSelectedFile(null);
+    setDocName("");
+    setDocDate(new Date().toISOString().split("T")[0]);
+    setDocError("");
+    setDocSuccess("");
+    setLoadingDocs(true);
+
+    try {
+      const res = await documentAPI.listByBill(billId);
+      setDocuments(res.data.documents || res.data.data || []);
+    } catch (err) {
+      setDocError(
+        err.response?.data?.message || "Failed to load attached documents."
+      );
+    } finally {
+      setLoadingDocs(false);
+    }
+  };
+
+  const handleViewCustomer = async (customer) => {
+    setViewingCustomer(customer);
+    setCustomerBills([]);
+    setSelectedBill(null);
+    setDocuments([]);
+    setDocError("");
+    setDocSuccess("");
+    setLoadingCustomerBills(true);
+
+    try {
+      const res = await billAPI.search({ q: customer.customer_name });
+      const allBills = res.data.bills || res.data.data || [];
+      const matched = allBills.filter(
+        (b) =>
+          Number(b.customer_id) === Number(customer.id) ||
+          (b.customer_name || "").toLowerCase() ===
+            (customer.customer_name || "").toLowerCase()
+      );
+      setCustomerBills(matched);
+
+      // Automatically load S3 documents for the first bill if available
+      if (matched.length > 0) {
+        await loadDocumentsForBill(matched[0]);
+      }
+    } catch (err) {
+      setDocError(
+        err.response?.data?.message || "Could not load bills for this customer."
+      );
+    } finally {
+      setLoadingCustomerBills(false);
+    }
+  };
+
+  const handleBackToCustomers = () => {
+    setViewingCustomer(null);
+    setCustomerBills([]);
+    setSelectedBill(null);
+    setDocuments([]);
+    setDocError("");
+    setDocSuccess("");
+  };
+
+  const handleUploadDocument = async (e) => {
+    e.preventDefault();
+    if (!selectedFile || !selectedBill || !docName.trim() || !docDate) return;
+
+    const billId = getBillId(selectedBill);
+    setDocError("");
+    setDocSuccess("");
+    setUploadingDoc(true);
+
+    try {
+      const formDataUpload = new FormData();
+      formDataUpload.append("file", selectedFile);
+      formDataUpload.append("document_name", docName.trim());
+      formDataUpload.append("document_date", docDate);
+
+      const res = await documentAPI.upload(billId, formDataUpload);
+      setDocSuccess(res.data.message || "Document uploaded to AWS S3!");
+      setSelectedFile(null);
+      setDocName("");
+
+      const fileInput = document.getElementById("cust-s3-doc-input");
+      if (fileInput) fileInput.value = "";
+
+      const listRes = await documentAPI.listByBill(billId);
+      setDocuments(listRes.data.documents || listRes.data.data || []);
+    } catch (err) {
+      setDocError(
+        err.response?.data?.message ||
+          "Upload failed. Ensure document name, date, and file are valid."
+      );
+    } finally {
+      setUploadingDoc(false);
+    }
+  };
+
+  const handleViewDocument = async (doc) => {
+    const docId = doc.document_id || doc.id;
+    setDocError("");
+    setOpeningDocId(docId);
+    try {
+      const res = await documentAPI.getSignedUrl(docId);
+      const signedUrl = res.data.url || res.data.signedUrl || res.data.data?.url;
+      if (signedUrl) {
+        window.open(signedUrl, "_blank", "noopener,noreferrer");
+      } else {
+        setDocError("Signed S3 URL was not returned by the server.");
+      }
+    } catch (err) {
+      setDocError(
+        err.response?.data?.message || "Could not generate secure document link."
+      );
+    } finally {
+      setOpeningDocId(null);
+    }
+  };
+
+  const formatCurrency = (val) => {
+    const num = Number(val || 0);
+    return new Intl.NumberFormat("en-IN", {
+      style: "currency",
+      currency: "INR",
+      maximumFractionDigits: 2,
+    }).format(num);
+  };
+
+  // ==================== 2ND PAGE: CUSTOMER S3 DOCUMENTS VIEW ====================
+  if (viewingCustomer) {
+    return (
+      <div className="space-y-6">
+        {/* Top Back Header */}
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <button
+              onClick={handleBackToCustomers}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-xs font-semibold text-sentinel-dark transition cursor-pointer"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              <span>Back</span>
+            </button>
+            <div>
+              <h1 className="text-xl font-bold text-sentinel-dark">
+                S3 Documents {selectedBill ? `• ${selectedBill.bill_number}` : ""}
+              </h1>
+              <p className="text-xs text-gray-500 mt-0.5">
+                {viewingCustomer.customer_name}
+                {selectedBill ? ` • ${formatCurrency(selectedBill.amount)}` : ""}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Bill Selector Tabs (if customer has multiple bills) */}
+        {loadingCustomerBills ? (
+          <div className="bg-white rounded-xl border border-gray-200 p-8 text-center text-xs text-gray-500">
+            Loading customer bills and S3 documents...
+          </div>
+        ) : customerBills.length === 0 ? (
+          <div className="bg-white rounded-xl border border-gray-200 p-8 text-center space-y-3">
+            <p className="text-sm text-gray-600">
+              No bills found for <strong>{viewingCustomer.customer_name}</strong> yet.
+            </p>
+            <p className="text-xs text-gray-400">
+              Create a bill for this customer on the Bills page first to upload S3 documents.
+            </p>
+            <button
+              onClick={handleBackToCustomers}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-sentinel-dark text-white text-xs font-semibold hover:bg-gray-800 cursor-pointer"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Back to Customers</span>
+            </button>
+          </div>
+        ) : (
+          <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6 space-y-6">
+            {/* Switch between bills if more than one */}
+            {customerBills.length > 1 && (
+              <div>
+                <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-500 mb-2">
+                  Select Bill ({customerBills.length})
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  {customerBills.map((bill) => {
+                    const isActive = getBillId(bill) === getBillId(selectedBill);
+                    return (
+                      <button
+                        key={getBillId(bill)}
+                        onClick={() => loadDocumentsForBill(bill)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer ${
+                          isActive
+                            ? "bg-sentinel-dark text-white border-sentinel-dark"
+                            : "bg-gray-50 text-sentinel-dark border-gray-300 hover:bg-gray-100"
+                        }`}
+                      >
+                        <Paperclip className="h-3.5 w-3.5 text-sentinel-orange" />
+                        <span>{bill.bill_number}</span>
+                        <span className="opacity-75">
+                          ({formatCurrency(bill.amount)})
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Upload Invoice, Release Order, or Tear Sheet */}
+            <form
+              onSubmit={handleUploadDocument}
+              className="p-5 rounded-xl bg-gray-50 border border-dashed border-gray-300 space-y-4"
+            >
+              <div className="text-sm font-semibold text-sentinel-dark">
+                Upload Invoice, Release Order, or Tear Sheet
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">
+                    Document Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={docName}
+                    onChange={(e) => setDocName(e.target.value)}
+                    placeholder="e.g. Release Order / Tear Sheet"
+                    className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">
+                    Document Date *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={docDate}
+                    onChange={(e) => setDocDate(e.target.value)}
+                    className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-1">
+                  Select File (PDF / Image) *
+                </label>
+                <input
+                  id="cust-s3-doc-input"
+                  type="file"
+                  required
+                  accept=".pdf,.png,.jpg,.jpeg,.webp"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0] || null;
+                    setSelectedFile(file);
+                    if (file && !docName) {
+                      setDocName(file.name.replace(/\.[^/.]+$/, ""));
+                    }
+                  }}
+                  className="block w-full text-xs text-gray-600 file:mr-3 file:py-2 file:px-3.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sentinel-dark file:text-white hover:file:bg-gray-800 cursor-pointer"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={!selectedFile || !docName.trim() || !docDate || uploadingDoc}
+                className="w-full py-2.5 px-4 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+              >
+                {uploadingDoc ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Uploading to AWS S3...</span>
+                  </>
+                ) : (
+                  <>
+                    <Upload className="h-4 w-4" />
+                    <span>Upload Document</span>
+                  </>
+                )}
+              </button>
+            </form>
+
+            {docSuccess && (
+              <div className="p-3 rounded-lg bg-green-50 border border-green-300 flex items-center gap-2 text-xs text-green-800">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                <span>{docSuccess}</span>
+              </div>
+            )}
+
+            {docError && (
+              <div className="p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{docError}</span>
+              </div>
+            )}
+
+            {/* Attached Files List */}
+            <div>
+              <h4 className="text-xs font-bold uppercase tracking-wider text-gray-500 mb-3">
+                Attached Files ({documents.length})
+              </h4>
+
+              {loadingDocs ? (
+                <div className="py-8 text-center text-xs text-gray-500">
+                  Loading S3 documents...
+                </div>
+              ) : documents.length === 0 ? (
+                <div className="py-8 text-center text-xs text-gray-500 border border-gray-200 rounded-lg">
+                  No files uploaded for this bill yet.
+                </div>
+              ) : (
+                <ul className="space-y-2.5">
+                  {documents.map((doc) => {
+                    const docId = doc.document_id || doc.id;
+                    return (
+                      <li
+                        key={docId}
+                        className="p-3.5 rounded-xl border border-gray-200 bg-white flex items-center justify-between gap-3 hover:bg-gray-50"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <FileText className="h-4 w-4 text-sentinel-orange shrink-0" />
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-sentinel-dark truncate">
+                              {doc.document_name ||
+                                doc.file_name ||
+                                doc.original_name ||
+                                `Document #${docId}`}
+                            </div>
+                            <div className="text-[11px] text-gray-400">
+                              {doc.document_date
+                                ? new Date(doc.document_date).toLocaleDateString("en-IN")
+                                : doc.created_at
+                                ? new Date(doc.created_at).toLocaleDateString("en-IN")
+                                : "Stored in AWS S3"}
+                            </div>
+                          </div>
+                        </div>
+
+                        <button
+                          onClick={() => handleViewDocument(doc)}
+                          disabled={openingDocId === docId}
+                          className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sentinel-dark text-white text-xs font-medium hover:bg-gray-800 disabled:opacity-50 cursor-pointer"
+                        >
+                          <span>{openingDocId === docId ? "Opening..." : "View"}</span>
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ==================== 1ST PAGE: CUSTOMERS & DEPARTMENTS TABLE ====================
   return (
     <div className="space-y-6">
       {/* Header & Action */}
@@ -177,6 +572,7 @@ export default function Customers() {
                   <th className="py-3 px-4">Phone</th>
                   <th className="py-3 px-4">Email</th>
                   <th className="py-3 px-4">Status</th>
+                  <th className="py-3 px-4 text-right">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-200">
@@ -193,6 +589,15 @@ export default function Customers() {
                       <span className="px-2 py-0.5 rounded-full bg-green-100 text-green-800 text-[11px] font-medium capitalize">
                         {cust.status || "active"}
                       </span>
+                    </td>
+                    <td className="py-3 px-4 text-right">
+                      <button
+                        onClick={() => handleViewCustomer(cust)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-[11px] font-semibold text-sentinel-dark transition cursor-pointer"
+                      >
+                        <Eye className="h-3.5 w-3.5 text-sentinel-orange" />
+                        <span>View</span>
+                      </button>
                     </td>
                   </tr>
                 ))}
