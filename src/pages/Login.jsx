@@ -1,0 +1,116 @@
+import React, { useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { Mail, Lock, AlertCircle, ArrowRight } from "lucide-react";
+import { useAuth } from "../context/AuthContext";
+import sentinelLogo from "../assets/logo-mark.png";
+
+export default function Login() {
+  const navigate = useNavigate();
+  const { login } = useAuth();
+
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError("");
+    setSubmitting(true);
+
+    try {
+      await login(email.trim(), password);
+      navigate("/dashboard");
+    } catch (err) {
+      const status = err.response?.status;
+      if (status === 403) {
+        setError("Your account is inactive. Please contact an administrator.");
+      } else {
+        setError(
+          err.response?.data?.message ||
+            "Invalid email or password. Please try again."
+        );
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8 bg-[#F7FAFC]">
+      <div className="sm:mx-auto sm:w-full sm:max-w-md text-center">
+        <img
+          src={sentinelLogo}
+          alt="The Sentinel Logo"
+          className="mx-auto h-16 w-auto object-contain"
+        />
+        <h1 className="mt-4 text-2xl font-bold text-sentinel-dark">
+          The Sentinel
+        </h1>
+        <p className="mt-1 text-sm text-gray-600">
+          Advertising Receivables Recovery Portal
+        </p>
+      </div>
+
+      <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md">
+        <div className="bg-white py-8 px-6 shadow-md rounded-xl border border-gray-200 sm:px-10">
+          {error && (
+            <div className="mb-4 p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit} className="space-y-5">
+            <div>
+              <label className="block text-sm font-medium text-sentinel-dark">
+                Email Address
+              </label>
+              <div className="mt-1 relative">
+                <Mail className="h-4 w-4 text-gray-400 absolute left-3 top-3" />
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="name@sentinelassam.com"
+                  className="pl-10 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-sentinel-dark">
+                Password
+              </label>
+              <div className="mt-1 relative">
+                <Lock className="h-4 w-4 text-gray-400 absolute left-3 top-3" />
+                <input
+                  type="password"
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="pl-10 block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={submitting}
+              className="w-full py-2.5 px-4 rounded-lg text-sm font-semibold text-white bg-sentinel-orange hover:bg-sentinel-orange-hover transition flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+            >
+              <span>{submitting ? "Signing in..." : "Admin Login"}</span>
+              {!submitting && <ArrowRight className="h-4 w-4" />}
+            </button>
+          </form>
+
+          <p className="mt-6 text-center text-xs text-gray-500">
+            Authorized Sentinel Staff Only
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}

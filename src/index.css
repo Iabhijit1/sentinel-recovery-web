@@ -1,0 +1,16 @@
+@import "tailwindcss";
+
+@theme {
+  --color-sentinel-orange: #F99D1C;
+  --color-sentinel-orange-hover: #F59D38;
+  --color-sentinel-dark: #1A202C;
+  --color-sentinel-danger: #D7282D;
+  --color-sentinel-coral: #F25A50;
+}
+
+body {
+  margin: 0;
+  background-color: #F7FAFC;
+  color: #1A202C;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
