@@ -419,7 +419,7 @@ export default function Bills() {
                       </td>
                       <td className="py-3 px-4">{getStatusBadge(bill)}</td>
                       <td
-                        className="py-3 px-4 text-gray-600 max-w-[200px] truncate"
+                        className="py-3 px-4 text-gray-600 max-w-50 truncate"
                         title={bill.remark || bill.remarks || ""}
                       >
                         {bill.remark || bill.remarks || "—"}

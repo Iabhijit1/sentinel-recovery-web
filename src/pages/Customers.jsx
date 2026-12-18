@@ -656,7 +656,7 @@ export default function Customers() {
                         No files uploaded for this bill yet.
                       </div>
                     ) : (
-                      <ul className="space-y-2 max-h-[340px] overflow-y-auto pr-1">
+                      <ul className="space-y-2 max-h-85 overflow-y-auto pr-1">
                         {documents.map((doc) => {
                           const docId = doc.document_id || doc.id;
                           return (
