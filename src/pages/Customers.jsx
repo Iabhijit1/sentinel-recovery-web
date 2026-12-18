@@ -19,6 +19,7 @@ import {
   Calendar,
   IndianRupee,
   MessageSquare,
+  Pencil,
 } from "lucide-react";
 import { customerAPI, billAPI, documentAPI } from "../services/api";
 
@@ -40,11 +41,23 @@ export default function Customers() {
   const [error, setError] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
 
+  // Edit Customer Modal State
+  const [editingCustomer, setEditingCustomer] = useState(null);
+  const [editCustomerForm, setEditCustomerForm] = useState({
+    customer_name: "",
+    contact_person_name: "",
+    email: "",
+    phone_number: "",
+  });
+  const [updatingCustomer, setUpdatingCustomer] = useState(false);
+  const [editCustomerError, setEditCustomerError] = useState("");
+
   // Selected Customer Detail & S3 Documents View State
   const [viewingCustomer, setViewingCustomer] = useState(null);
   const [customerBills, setCustomerBills] = useState([]);
   const [selectedBill, setSelectedBill] = useState(null);
   const [loadingCustomerBills, setLoadingCustomerBills] = useState(false);
+  const [detailSuccessMsg, setDetailSuccessMsg] = useState("");
 
   // Create Bill (+ Optional First Document Upload) Modal State
   const [showCreateBillModal, setShowCreateBillModal] = useState(false);
@@ -63,6 +76,18 @@ export default function Customers() {
   const [creatingBill, setCreatingBill] = useState(false);
   const [billModalError, setBillModalError] = useState("");
 
+  // Edit Bill Modal State
+  const [editingBill, setEditingBill] = useState(null);
+  const [editBillForm, setEditBillForm] = useState({
+    bill_number: "",
+    bill_date: "",
+    amount: "",
+    received: "0",
+    remarks: "",
+  });
+  const [updatingBill, setUpdatingBill] = useState(false);
+  const [editBillError, setEditBillError] = useState("");
+
   // S3 Document State
   const [documents, setDocuments] = useState([]);
   const [loadingDocs, setLoadingDocs] = useState(false);
@@ -74,7 +99,30 @@ export default function Customers() {
   const [docSuccess, setDocSuccess] = useState("");
   const [openingDocId, setOpeningDocId] = useState(null);
 
+  // Edit S3 Document Modal State
+  const [editingDoc, setEditingDoc] = useState(null);
+  const [editDocForm, setEditDocForm] = useState({
+    document_name: "",
+    document_date: "",
+  });
+  const [editDocFile, setEditDocFile] = useState(null);
+  const [updatingDoc, setUpdatingDoc] = useState(false);
+  const [editDocError, setEditDocError] = useState("");
+
   const hasFetched = useRef(false);
+
+  const toDateInputValue = (dateVal) => {
+    if (!dateVal) return "";
+    if (typeof dateVal === "string" && /^\d{4}-\d{2}-\d{2}$/.test(dateVal.trim())) {
+      return dateVal.trim();
+    }
+    const d = new Date(dateVal);
+    if (Number.isNaN(d.getTime())) return "";
+    const year = d.getFullYear();
+    const month = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
+    return `${year}-${month}-${day}`;
+  };
 
   const fetchCustomers = async (q = "", page = 1) => {
     setLoading(true);
@@ -135,6 +183,98 @@ export default function Customers() {
     }
   };
 
+  // ==================== EDIT CUSTOMER HANDLERS ====================
+  const openEditCustomerModal = (cust) => {
+    setEditCustomerError("");
+    setEditingCustomer(cust);
+    setEditCustomerForm({
+      customer_name: cust.customer_name || "",
+      contact_person_name: cust.contact_person_name || "",
+      email: cust.email || "",
+      phone_number: cust.phone_number || "",
+    });
+  };
+
+  const handleUpdateCustomer = async (e) => {
+    e.preventDefault();
+    if (!editingCustomer) return;
+
+    setEditCustomerError("");
+
+    const payload = {};
+    const trimmedName = editCustomerForm.customer_name.trim();
+    const trimmedContact = editCustomerForm.contact_person_name.trim();
+    const trimmedEmail = editCustomerForm.email.trim();
+    const trimmedPhone = editCustomerForm.phone_number.trim();
+
+    if (trimmedName !== (editingCustomer.customer_name || "").trim()) {
+      if (!trimmedName) {
+        setEditCustomerError("Customer / Organization Name cannot be empty.");
+        return;
+      }
+      payload.customer_name = trimmedName;
+    }
+
+    if (trimmedContact !== (editingCustomer.contact_person_name || "").trim()) {
+      if (!trimmedContact) {
+        setEditCustomerError("Contact Person Name cannot be empty.");
+        return;
+      }
+      payload.contact_person_name = trimmedContact;
+    }
+
+    if (trimmedEmail !== (editingCustomer.email || "").trim()) {
+      if (!trimmedEmail) {
+        setEditCustomerError("Email Address cannot be empty.");
+        return;
+      }
+      payload.email = trimmedEmail;
+    }
+
+    if (trimmedPhone !== (editingCustomer.phone_number || "").trim()) {
+      if (!/^\d{10}$/.test(trimmedPhone)) {
+        setEditCustomerError("Phone number must be exactly 10 digits.");
+        return;
+      }
+      payload.phone_number = trimmedPhone;
+    }
+
+    if (Object.keys(payload).length === 0) {
+      setEditCustomerError("No changes detected. Modify at least one field to save.");
+      return;
+    }
+
+    setUpdatingCustomer(true);
+    try {
+      const res = await customerAPI.update(editingCustomer.id, payload);
+      const updatedCustomer = {
+        ...editingCustomer,
+        ...payload,
+        ...(res.data?.customer || {}),
+      };
+
+      setCustomers((prev) =>
+        prev.map((c) => (c.id === editingCustomer.id ? updatedCustomer : c))
+      );
+
+      if (viewingCustomer && viewingCustomer.id === editingCustomer.id) {
+        setViewingCustomer(updatedCustomer);
+        setDetailSuccessMsg(res.data?.message || "Customer updated successfully!");
+      } else {
+        setSuccessMsg(res.data?.message || "Customer updated successfully!");
+      }
+
+      setEditingCustomer(null);
+    } catch (err) {
+      setEditCustomerError(
+        err.response?.data?.message ||
+          "Unable to update customer. Check for duplicate email/phone or invalid fields."
+      );
+    } finally {
+      setUpdatingCustomer(false);
+    }
+  };
+
   // ==================== VIEW CUSTOMER & S3 DOCUMENTS ====================
   const getBillId = (bill) => bill?.bill_id || bill?.id;
 
@@ -176,6 +316,7 @@ export default function Customers() {
     setDocuments([]);
     setDocError("");
     setDocSuccess("");
+    setDetailSuccessMsg("");
     setLoadingCustomerBills(true);
 
     try {
@@ -203,9 +344,13 @@ export default function Customers() {
     setDocuments([]);
     setDocError("");
     setDocSuccess("");
+    setDetailSuccessMsg("");
     setShowCreateBillModal(false);
+    setEditingBill(null);
+    setEditingDoc(null);
   };
 
+  // ==================== CREATE BILL HANDLERS ====================
   const openCreateBillModal = () => {
     const today = new Date().toISOString().split("T")[0];
     setBillModalError("");
@@ -226,6 +371,13 @@ export default function Customers() {
     e.preventDefault();
     if (!viewingCustomer) return;
 
+    const parsedAmount = parseFloat(newBillForm.amount);
+    const parsedReceived = parseFloat(newBillForm.received || 0);
+    if (parsedReceived > parsedAmount) {
+      setBillModalError("Amount received cannot exceed the total bill amount.");
+      return;
+    }
+
     setBillModalError("");
     setCreatingBill(true);
 
@@ -234,8 +386,8 @@ export default function Customers() {
         customer_id: Number(viewingCustomer.id),
         bill_number: newBillForm.bill_number.trim(),
         bill_date: newBillForm.bill_date,
-        amount: parseFloat(newBillForm.amount),
-        received: parseFloat(newBillForm.received || 0),
+        amount: parsedAmount,
+        received: parsedReceived,
         remarks: newBillForm.remarks.trim(),
       };
 
@@ -309,6 +461,124 @@ export default function Customers() {
     }
   };
 
+  // ==================== EDIT BILL HANDLERS ====================
+  const openEditBillModal = (bill) => {
+    setEditBillError("");
+    setEditingBill(bill);
+    setEditBillForm({
+      bill_number: bill.bill_number || "",
+      bill_date: toDateInputValue(bill.bill_date),
+      amount: bill.amount !== undefined && bill.amount !== null ? String(Number(bill.amount)) : "",
+      received: bill.received !== undefined && bill.received !== null ? String(Number(bill.received)) : "0",
+      remarks: bill.remarks ?? bill.remark ?? "",
+    });
+  };
+
+  const handleUpdateBill = async (e) => {
+    e.preventDefault();
+    if (!editingBill) return;
+
+    setEditBillError("");
+
+    const parsedAmount = parseFloat(editBillForm.amount);
+    const parsedReceived = parseFloat(editBillForm.received || 0);
+
+    if (Number.isNaN(parsedAmount) || parsedAmount < 0) {
+      setEditBillError("Please enter a valid total amount.");
+      return;
+    }
+    if (Number.isNaN(parsedReceived) || parsedReceived < 0) {
+      setEditBillError("Please enter a valid received amount.");
+      return;
+    }
+    if (parsedReceived > parsedAmount) {
+      setEditBillError("Amount received cannot exceed the total bill amount.");
+      return;
+    }
+
+    const payload = {};
+    const trimmedNumber = editBillForm.bill_number.trim();
+    const trimmedRemarks = editBillForm.remarks.trim();
+    const originalDate = toDateInputValue(editingBill.bill_date);
+    const originalRemarks = (editingBill.remarks ?? editingBill.remark ?? "").trim();
+
+    if (trimmedNumber !== (editingBill.bill_number || "").trim()) {
+      if (!trimmedNumber) {
+        setEditBillError("Bill Number cannot be empty.");
+        return;
+      }
+      payload.bill_number = trimmedNumber;
+    }
+
+    if (editBillForm.bill_date !== originalDate) {
+      if (!editBillForm.bill_date) {
+        setEditBillError("Bill Date is required.");
+        return;
+      }
+      payload.bill_date = editBillForm.bill_date;
+    }
+
+    if (parsedAmount !== Number(editingBill.amount || 0)) {
+      payload.amount = parsedAmount;
+    }
+
+    if (parsedReceived !== Number(editingBill.received || 0)) {
+      payload.received = parsedReceived;
+    }
+
+    if (trimmedRemarks !== originalRemarks) {
+      payload.remarks = trimmedRemarks;
+    }
+
+    if (Object.keys(payload).length === 0) {
+      setEditBillError("No changes detected. Modify at least one field to save.");
+      return;
+    }
+
+    const billId = getBillId(editingBill);
+    setUpdatingBill(true);
+
+    try {
+      const res = await billAPI.update(billId, payload);
+      const returnedBill = res.data?.bill || {};
+      const computedPending = Math.max(0, parsedAmount - parsedReceived);
+      const computedStatus =
+        parsedAmount > 0 && parsedReceived >= parsedAmount
+          ? "paid"
+          : parsedReceived > 0
+          ? "partially_paid"
+          : "pending";
+
+      const mergedBill = {
+        ...editingBill,
+        ...payload,
+        pending: computedPending,
+        status: computedStatus,
+        ...returnedBill,
+        documents: editingBill.documents,
+      };
+
+      setCustomerBills((prev) =>
+        prev.map((b) => (getBillId(b) === billId ? mergedBill : b))
+      );
+
+      if (selectedBill && getBillId(selectedBill) === billId) {
+        setSelectedBill(mergedBill);
+      }
+
+      setDetailSuccessMsg(res.data?.message || "Bill updated successfully!");
+      setEditingBill(null);
+    } catch (err) {
+      setEditBillError(
+        err.response?.data?.message ||
+          "Unable to update bill. Check for duplicate bill number or invalid values."
+      );
+    } finally {
+      setUpdatingBill(false);
+    }
+  };
+
+  // ==================== S3 DOCUMENTS UPLOAD / EDIT / VIEW ====================
   const handleUploadDocument = async (e) => {
     e.preventDefault();
     if (!selectedFile || !selectedBill || !docName.trim() || !docDate) return;
@@ -347,6 +617,90 @@ export default function Customers() {
       );
     } finally {
       setUploadingDoc(false);
+    }
+  };
+
+  const openEditDocModal = (doc) => {
+    setEditDocError("");
+    setEditingDoc(doc);
+    setEditDocForm({
+      document_name: doc.document_name || doc.file_name || doc.original_name || "",
+      document_date: toDateInputValue(doc.document_date || doc.created_at),
+    });
+    setEditDocFile(null);
+  };
+
+  const handleUpdateDocument = async (e) => {
+    e.preventDefault();
+    if (!editingDoc || !selectedBill) return;
+
+    setEditDocError("");
+
+    const trimmedName = editDocForm.document_name.trim();
+    const originalName = (
+      editingDoc.document_name ||
+      editingDoc.file_name ||
+      editingDoc.original_name ||
+      ""
+    ).trim();
+    const originalDate = toDateInputValue(
+      editingDoc.document_date || editingDoc.created_at
+    );
+
+    if (!trimmedName) {
+      setEditDocError("Document Name cannot be empty.");
+      return;
+    }
+
+    const uploadData = new FormData();
+    let hasChanges = false;
+
+    if (trimmedName !== originalName) {
+      uploadData.append("document_name", trimmedName);
+      hasChanges = true;
+    }
+
+    if (editDocForm.document_date && editDocForm.document_date !== originalDate) {
+      uploadData.append("document_date", editDocForm.document_date);
+      hasChanges = true;
+    }
+
+    if (editDocFile) {
+      uploadData.append("file", editDocFile);
+      hasChanges = true;
+    }
+
+    if (!hasChanges) {
+      setEditDocError(
+        "No changes detected. Update the name, date, or select a replacement file."
+      );
+      return;
+    }
+
+    const docId = editingDoc.document_id || editingDoc.id;
+    const billId = getBillId(selectedBill);
+    setUpdatingDoc(true);
+
+    try {
+      const res = await documentAPI.update(docId, uploadData);
+      const listRes = await documentAPI.listByBill(billId);
+      const updatedDocs = listRes.data.documents || listRes.data.data || [];
+      setDocuments(updatedDocs);
+      setCustomerBills((prev) =>
+        prev.map((b) =>
+          getBillId(b) === billId ? { ...b, documents: updatedDocs } : b
+        )
+      );
+      setDocSuccess(res.data?.message || "Document updated successfully!");
+      setEditingDoc(null);
+      setEditDocFile(null);
+    } catch (err) {
+      setEditDocError(
+        err.response?.data?.message ||
+          "Unable to update document. Please verify the fields and try again."
+      );
+    } finally {
+      setUpdatingDoc(false);
     }
   };
 
@@ -410,6 +764,144 @@ export default function Customers() {
     );
   };
 
+  // ==================== SHARED EDIT CUSTOMER MODAL ====================
+  const renderEditCustomerModal = () => {
+    if (!editingCustomer) return null;
+
+    return (
+      <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+        <div className="bg-white rounded-xl border border-gray-200 shadow-lg max-w-md w-full p-6">
+          <div className="flex items-center justify-between border-b border-gray-200 pb-3 mb-4">
+            <h3 className="text-base font-bold text-sentinel-dark">
+              Edit Customer #{editingCustomer.id}
+            </h3>
+            <button
+              onClick={() => setEditingCustomer(null)}
+              className="text-gray-400 hover:text-gray-600 cursor-pointer"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+
+          {editCustomerError && (
+            <div className="mb-4 p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{editCustomerError}</span>
+            </div>
+          )}
+
+          <form onSubmit={handleUpdateCustomer} className="space-y-4">
+            <div>
+              <label className="block text-xs font-medium text-sentinel-dark">
+                Customer / Organization Name *
+              </label>
+              <div className="mt-1 relative">
+                <Building2 className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  required
+                  value={editCustomerForm.customer_name}
+                  onChange={(e) =>
+                    setEditCustomerForm({
+                      ...editCustomerForm,
+                      customer_name: e.target.value,
+                    })
+                  }
+                  className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-sentinel-dark">
+                Contact Person Name *
+              </label>
+              <div className="mt-1 relative">
+                <User className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  required
+                  value={editCustomerForm.contact_person_name}
+                  onChange={(e) =>
+                    setEditCustomerForm({
+                      ...editCustomerForm,
+                      contact_person_name: e.target.value,
+                    })
+                  }
+                  className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-sentinel-dark">
+                Email Address *
+              </label>
+              <div className="mt-1 relative">
+                <Mail className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                <input
+                  type="email"
+                  required
+                  value={editCustomerForm.email}
+                  onChange={(e) =>
+                    setEditCustomerForm({
+                      ...editCustomerForm,
+                      email: e.target.value,
+                    })
+                  }
+                  className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-sentinel-dark">
+                Phone Number (10 digits) *
+              </label>
+              <div className="mt-1 relative">
+                <Phone className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  required
+                  value={editCustomerForm.phone_number}
+                  onChange={(e) => {
+                    const digitsOnly = e.target.value
+                      .replace(/\D/g, "")
+                      .slice(0, 10);
+                    setEditCustomerForm({
+                      ...editCustomerForm,
+                      phone_number: digitsOnly,
+                    });
+                  }}
+                  placeholder="9876543210"
+                  className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingCustomer(null)}
+                className="px-4 py-2 rounded-lg border border-gray-300 text-xs font-medium text-gray-700 hover:bg-gray-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={updatingCustomer}
+                className="px-4 py-2 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+              >
+                {updatingCustomer ? "Updating..." : "Save Changes"}
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    );
+  };
+
   // ==================== 2ND PAGE: CUSTOMER BILLS & S3 DOCUMENTS VIEW ====================
   if (viewingCustomer) {
     return (
@@ -435,14 +927,39 @@ export default function Customers() {
             </div>
           </div>
 
-          <button
-            onClick={openCreateBillModal}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold transition cursor-pointer self-start sm:self-auto"
-          >
-            <FilePlus className="h-4 w-4" />
-            <span>Create Bill</span>
-          </button>
+          <div className="flex items-center gap-2 self-start sm:self-auto">
+            <button
+              onClick={() => openEditCustomerModal(viewingCustomer)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-xs font-semibold text-sentinel-dark transition cursor-pointer"
+            >
+              <Pencil className="h-3.5 w-3.5 text-sentinel-orange" />
+              <span>Edit Customer</span>
+            </button>
+
+            <button
+              onClick={openCreateBillModal}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold transition cursor-pointer"
+            >
+              <FilePlus className="h-4 w-4" />
+              <span>Create Bill</span>
+            </button>
+          </div>
         </div>
+
+        {detailSuccessMsg && (
+          <div className="p-3 rounded-lg bg-green-50 border border-green-300 flex items-center justify-between text-xs text-green-800">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <span>{detailSuccessMsg}</span>
+            </div>
+            <button
+              onClick={() => setDetailSuccessMsg("")}
+              className="cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
 
         {loadingCustomerBills ? (
           <div className="bg-white rounded-xl border border-gray-200 p-8 text-center text-xs text-gray-500">
@@ -498,6 +1015,7 @@ export default function Customers() {
                       <th className="py-3 px-4 text-right">Pending</th>
                       <th className="py-3 px-4">Status</th>
                       <th className="py-3 px-4">Remarks</th>
+                      <th className="py-3 px-4 text-right">Action</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-200">
@@ -543,7 +1061,20 @@ export default function Customers() {
                             {getStatusBadge(bill)}
                           </td>
                           <td className="py-3 px-4 text-gray-600 max-w-xs truncate">
-                            {bill.remarks || "—"}
+                            {bill.remarks || bill.remark || "—"}
+                          </td>
+                          <td className="py-3 px-4 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openEditBillModal(bill);
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-[11px] font-semibold text-sentinel-dark transition cursor-pointer"
+                            >
+                              <Pencil className="h-3 w-3 text-sentinel-orange" />
+                              <span>Edit</span>
+                            </button>
                           </td>
                         </tr>
                       );
@@ -570,6 +1101,15 @@ export default function Customers() {
                       {selectedBill.customer_name || viewingCustomer.customer_name}
                     </p>
                   </div>
+
+                  <button
+                    type="button"
+                    onClick={() => openEditBillModal(selectedBill)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-xs font-semibold text-sentinel-dark transition cursor-pointer self-start sm:self-auto"
+                  >
+                    <Pencil className="h-3.5 w-3.5 text-sentinel-orange" />
+                    <span>Edit Bill</span>
+                  </button>
                 </div>
 
                 {/* Financial & Metadata Grid */}
@@ -632,7 +1172,9 @@ export default function Customers() {
                     <span>Remarks / Release Order Note</span>
                   </div>
                   <p className="text-xs text-gray-800 whitespace-pre-wrap">
-                    {selectedBill.remarks || "No remarks recorded for this bill."}
+                    {selectedBill.remarks ||
+                      selectedBill.remark ||
+                      "No remarks recorded for this bill."}
                   </p>
                 </div>
 
@@ -687,16 +1229,28 @@ export default function Customers() {
                                 </div>
                               </div>
 
-                              <button
-                                onClick={() => handleViewDocument(doc)}
-                                disabled={openingDocId === docId}
-                                className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sentinel-dark text-white text-xs font-medium hover:bg-gray-800 disabled:opacity-50 cursor-pointer"
-                              >
-                                <span>
-                                  {openingDocId === docId ? "Opening..." : "View"}
-                                </span>
-                                <ExternalLink className="h-3.5 w-3.5" />
-                              </button>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => openEditDocModal(doc)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-xs font-medium text-sentinel-dark cursor-pointer"
+                                >
+                                  <Pencil className="h-3 w-3 text-sentinel-orange" />
+                                  <span>Edit</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => handleViewDocument(doc)}
+                                  disabled={openingDocId === docId}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sentinel-dark text-white text-xs font-medium hover:bg-gray-800 disabled:opacity-50 cursor-pointer"
+                                >
+                                  <span>
+                                    {openingDocId === docId ? "Opening..." : "View"}
+                                  </span>
+                                  <ExternalLink className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
                             </li>
                           );
                         })}
@@ -1016,11 +1570,267 @@ export default function Customers() {
             </div>
           </div>
         )}
+
+        {/* ==================== EDIT BILL MODAL ==================== */}
+        {editingBill && (
+          <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+            <div className="bg-white rounded-xl border border-gray-200 shadow-lg max-w-md w-full p-6">
+              <div className="flex items-center justify-between border-b border-gray-200 pb-3 mb-4">
+                <div>
+                  <h3 className="text-base font-bold text-sentinel-dark">
+                    Edit Bill • {editingBill.bill_number}
+                  </h3>
+                  <p className="text-[11px] text-gray-500 mt-0.5">
+                    Pending due and payment status are recalculated automatically.
+                  </p>
+                </div>
+                <button
+                  onClick={() => setEditingBill(null)}
+                  className="text-gray-400 hover:text-gray-600 cursor-pointer"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              {editBillError && (
+                <div className="mb-4 p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{editBillError}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleUpdateBill} className="space-y-4">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-sentinel-dark">
+                      Bill Number *
+                    </label>
+                    <div className="mt-1 relative">
+                      <FileText className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                      <input
+                        type="text"
+                        required
+                        value={editBillForm.bill_number}
+                        onChange={(e) =>
+                          setEditBillForm({
+                            ...editBillForm,
+                            bill_number: e.target.value,
+                          })
+                        }
+                        className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-sentinel-dark">
+                      Bill Date *
+                    </label>
+                    <div className="mt-1 relative">
+                      <Calendar className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                      <input
+                        type="date"
+                        required
+                        value={editBillForm.bill_date}
+                        onChange={(e) =>
+                          setEditBillForm({
+                            ...editBillForm,
+                            bill_date: e.target.value,
+                          })
+                        }
+                        className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-sentinel-dark">
+                      Total Amount (₹) *
+                    </label>
+                    <div className="mt-1 relative">
+                      <IndianRupee className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        required
+                        value={editBillForm.amount}
+                        onChange={(e) =>
+                          setEditBillForm({ ...editBillForm, amount: e.target.value })
+                        }
+                        className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-sentinel-dark">
+                      Amount Received (₹)
+                    </label>
+                    <div className="mt-1 relative">
+                      <IndianRupee className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={editBillForm.received}
+                        onChange={(e) =>
+                          setEditBillForm({
+                            ...editBillForm,
+                            received: e.target.value,
+                          })
+                        }
+                        className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-sentinel-dark">
+                    Remarks / Release Order Note
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={editBillForm.remarks}
+                    onChange={(e) =>
+                      setEditBillForm({ ...editBillForm, remarks: e.target.value })
+                    }
+                    placeholder="Optional RO number, edition details, or follow-up notes..."
+                    className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                  />
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingBill(null)}
+                    className="px-4 py-2 rounded-lg border border-gray-300 text-xs font-medium text-gray-700 hover:bg-gray-50 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={updatingBill}
+                    className="px-4 py-2 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                  >
+                    {updatingBill ? "Updating..." : "Save Changes"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* ==================== EDIT S3 DOCUMENT MODAL ==================== */}
+        {editingDoc && (
+          <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-60">
+            <div className="bg-white rounded-xl border border-gray-200 shadow-lg max-w-md w-full p-6">
+              <div className="flex items-center justify-between border-b border-gray-200 pb-3 mb-4">
+                <div>
+                  <h3 className="text-base font-bold text-sentinel-dark">
+                    Edit S3 Document
+                  </h3>
+                  <p className="text-[11px] text-gray-500 mt-0.5">
+                    Update metadata or optionally replace the file in AWS S3.
+                  </p>
+                </div>
+                <button
+                  onClick={() => setEditingDoc(null)}
+                  className="text-gray-400 hover:text-gray-600 cursor-pointer"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              {editDocError && (
+                <div className="mb-4 p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{editDocError}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleUpdateDocument} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-medium text-sentinel-dark mb-1">
+                    Document Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editDocForm.document_name}
+                    onChange={(e) =>
+                      setEditDocForm({
+                        ...editDocForm,
+                        document_name: e.target.value,
+                      })
+                    }
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-sentinel-dark mb-1">
+                    Document Date *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={editDocForm.document_date}
+                    onChange={(e) =>
+                      setEditDocForm({
+                        ...editDocForm,
+                        document_date: e.target.value,
+                      })
+                    }
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-sentinel-dark mb-1">
+                    Replace File (Optional)
+                  </label>
+                  <input
+                    type="file"
+                    accept=".pdf,.png,.jpg,.jpeg,.webp"
+                    onChange={(e) => setEditDocFile(e.target.files?.[0] || null)}
+                    className="block w-full text-xs text-gray-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sentinel-dark file:text-white hover:file:bg-gray-800 cursor-pointer"
+                  />
+                  <p className="text-[11px] text-gray-400 mt-1">
+                    Leave empty to keep the current S3 file unchanged.
+                  </p>
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingDoc(null)}
+                    className="px-4 py-2 rounded-lg border border-gray-300 text-xs font-medium text-gray-700 hover:bg-gray-50 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={updatingDoc}
+                    className="px-4 py-2 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                  >
+                    {updatingDoc ? "Updating..." : "Save Changes"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {renderEditCustomerModal()}
       </div>
     );
   }
 
-  // 1ST PAGE: CUSTOMERS & DEPARTMENTS TABLE
+  // ==================== 1ST PAGE: CUSTOMERS & DEPARTMENTS TABLE ====================
   return (
     <div className="space-y-6">
       {/* Header & Action */}
@@ -1111,7 +1921,7 @@ export default function Customers() {
                   <th className="py-3 px-4">Phone</th>
                   <th className="py-3 px-4">Email</th>
                   <th className="py-3 px-4">Status</th>
-                  <th className="py-3 px-4 text-right">Action</th>
+                  <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-200">
@@ -1129,14 +1939,25 @@ export default function Customers() {
                         {cust.status || "active"}
                       </span>
                     </td>
-                    <td className="py-3 px-4 text-right">
-                      <button
-                        onClick={() => handleViewCustomer(cust)}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-[11px] font-semibold text-sentinel-dark transition cursor-pointer"
-                      >
-                        <Eye className="h-3.5 w-3.5 text-sentinel-orange" />
-                        <span>View</span>
-                      </button>
+                    <td className="py-3 px-4 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openEditCustomerModal(cust)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-[11px] font-semibold text-sentinel-dark transition cursor-pointer"
+                        >
+                          <Pencil className="h-3 w-3 text-sentinel-orange" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleViewCustomer(cust)}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-[11px] font-semibold text-sentinel-dark transition cursor-pointer"
+                        >
+                          <Eye className="h-3.5 w-3.5 text-sentinel-orange" />
+                          <span>View</span>
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -1276,6 +2097,8 @@ export default function Customers() {
           </div>
         </div>
       )}
+
+      {renderEditCustomerModal()}
     </div>
   );
 }

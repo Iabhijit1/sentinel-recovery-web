@@ -48,16 +48,18 @@ export const authAPI = {
 
 // ==================== 2. CUSTOMER APIs ====================
 export const customerAPI = {
-  create: (data) => api.post("/customers/create", data), // { customer_name, contact_person_name, email, phone_number }
+  create: (data) => api.post("/customers/create", data),        // { customer_name, contact_person_name, email, phone_number }
   search: (params) => api.get("/customers/search", { params }), // { q, status, page, limit }
+  update: (id, data) => api.patch(`/customers/update/${id}`, data), // { customer_name?, contact_person_name?, email?, phone_number? }
 };
 
 // ==================== 3. BILL APIs ====================
 export const billAPI = {
-  create: (data) => api.post("/bills/create", data), // { customer_id, bill_number, bill_date, amount, received, remarks }
-  search: (params) => api.get("/bills/search", { params }), // { q, status, customer_id, date_from, date_to, min_amount, max_amount, page, limit }
+  create: (data) => api.post("/bills/create", data),            // { customer_id, bill_number, bill_date, amount, received, remarks }
+  search: (params) => api.get("/bills/search", { params }),     // { q, status, customer_id, date_from, date_to, min_amount, max_amount, page, limit }
   getByCustomer: (customerId, params = {}) =>
     api.get("/bills/search", { params: { customer_id: customerId, ...params } }),
+  update: (id, data) => api.patch(`/bills/update/${id}`, data), // { bill_number?, bill_date?, amount?, received?, remarks? }
 };
 
 // ==================== 4. BILL DOCUMENT APIs ====================
@@ -68,6 +70,10 @@ export const documentAPI = {
     }),
   listByBill: (billId) => api.get(`/documents/bills/${billId}`),
   getSignedUrl: (documentId) => api.get(`/documents/url/${documentId}`),
+  update: (documentId, formData) =>
+    api.patch(`/documents/update/${documentId}`, formData, {
+      headers: { "Content-Type": "multipart/form-data" },
+    }),
 };
 
 // ==================== 5. ADMIN-ONLY USER MANAGEMENT APIs ====================
