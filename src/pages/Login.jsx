@@ -1,26 +1,37 @@
-import React, { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import React, { useState, useEffect } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { Mail, Lock, AlertCircle, ArrowRight } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import sentinelLogo from "../assets/logo-mark.png";
 
 export default function Login() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { login } = useAuth();
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const [sessionExpiredMsg, setSessionExpiredMsg] = useState("");
   const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (searchParams.get("reason") === "session_expired") {
+      setSessionExpiredMsg(
+        "Your session expired because your account was signed in elsewhere. Please login again."
+      );
+    }
+  }, [searchParams]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError("");
+    setSessionExpiredMsg("");
     setSubmitting(true);
 
     try {
       await login(email.trim(), password);
-      navigate("/dashboard");
+      navigate("/dashboard", { replace: true });
     } catch (err) {
       const status = err.response?.status;
       if (status === 403) {
@@ -54,6 +65,13 @@ export default function Login() {
 
       <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md">
         <div className="bg-white py-8 px-6 shadow-md rounded-xl border border-gray-200 sm:px-10">
+          {sessionExpiredMsg && (
+            <div className="mb-4 p-3 rounded-lg bg-amber-50 border border-amber-300 flex items-center gap-2 text-xs text-amber-800">
+              <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />
+              <span>{sessionExpiredMsg}</span>
+            </div>
+          )}
+
           {error && (
             <div className="mb-4 p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
               <AlertCircle className="h-4 w-4 shrink-0" />
@@ -101,8 +119,7 @@ export default function Login() {
               disabled={submitting}
               className="w-full py-2.5 px-4 rounded-lg text-sm font-semibold text-white bg-sentinel-orange hover:bg-sentinel-orange-hover transition flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
             >
-              <span>{submitting ? "Signing in..." : "Admin Login"}</span>
-              {!submitting && <ArrowRight className="h-4 w-4" />}
+              <span>{submitting ? "Signing in..." : "Login"}</span>
             </button>
           </form>
 

@@ -23,7 +23,7 @@ api.interceptors.request.use(
   (error) => Promise.reject(error)
 );
 
-// Handle expired/invalid tokens globally
+// Handle expired/invalid tokens globally (including Single Sign-In invalidation)
 api.interceptors.response.use(
   (response) => response,
   (error) => {
@@ -31,7 +31,7 @@ api.interceptors.response.use(
       localStorage.removeItem("sentinel_token");
       localStorage.removeItem("sentinel_user");
       if (window.location.pathname !== "/login") {
-        window.location.href = "/login";
+        window.location.href = "/login?reason=session_expired";
       }
     }
     return Promise.reject(error);
@@ -40,8 +40,9 @@ api.interceptors.response.use(
 
 // ==================== 1. AUTHENTICATION APIs ====================
 export const authAPI = {
-  register: (data) => api.post("/auth/register", data), // { name, email, password }
+  register: (data) => api.post("/auth/register", data), // { name, email, password, role? }
   login: (data) => api.post("/auth/login", data),       // { email, password }
+  logout: () => api.post("/auth/logout"),               // Invalidates all active tokens
   getMe: () => api.get("/auth/me"),
 };
 
@@ -61,13 +62,20 @@ export const billAPI = {
 
 // ==================== 4. BILL DOCUMENT APIs ====================
 export const documentAPI = {
-
   upload: (billId, formData) =>
     api.post(`/documents/bills/${billId}`, formData, {
       headers: { "Content-Type": "multipart/form-data" },
     }),
   listByBill: (billId) => api.get(`/documents/bills/${billId}`),
   getSignedUrl: (documentId) => api.get(`/documents/url/${documentId}`),
+};
+
+// ==================== 5. ADMIN-ONLY USER MANAGEMENT APIs ====================
+export const userAPI = {
+  getAll: () => api.get("/users"),
+  update: (userId, data) => api.patch(`/users/${userId}`, data), // { name, email, phone_number, role, password }
+  activate: (userId) => api.patch(`/users/activate/${userId}/`),
+  deactivate: (userId) => api.patch(`/users/deactivate/${userId}/`),
 };
 
 export default api;
