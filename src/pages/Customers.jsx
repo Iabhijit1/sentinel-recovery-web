@@ -12,6 +12,7 @@ import {
   ArrowLeft,
   Eye,
   FileText,
+  FilePlus,
   Upload,
   ExternalLink,
   Loader2,
@@ -44,6 +45,23 @@ export default function Customers() {
   const [customerBills, setCustomerBills] = useState([]);
   const [selectedBill, setSelectedBill] = useState(null);
   const [loadingCustomerBills, setLoadingCustomerBills] = useState(false);
+
+  // Create Bill (+ Optional First Document Upload) Modal State
+  const [showCreateBillModal, setShowCreateBillModal] = useState(false);
+  const [newBillForm, setNewBillForm] = useState({
+    bill_number: "",
+    bill_date: new Date().toISOString().split("T")[0],
+    amount: "",
+    received: "0",
+    remarks: "",
+  });
+  const [newBillFile, setNewBillFile] = useState(null);
+  const [newBillDocName, setNewBillDocName] = useState("");
+  const [newBillDocDate, setNewBillDocDate] = useState(
+    new Date().toISOString().split("T")[0]
+  );
+  const [creatingBill, setCreatingBill] = useState(false);
+  const [billModalError, setBillModalError] = useState("");
 
   // S3 Document State
   const [documents, setDocuments] = useState([]);
@@ -185,6 +203,110 @@ export default function Customers() {
     setDocuments([]);
     setDocError("");
     setDocSuccess("");
+    setShowCreateBillModal(false);
+  };
+
+  const openCreateBillModal = () => {
+    const today = new Date().toISOString().split("T")[0];
+    setBillModalError("");
+    setNewBillForm({
+      bill_number: "",
+      bill_date: today,
+      amount: "",
+      received: "0",
+      remarks: "",
+    });
+    setNewBillFile(null);
+    setNewBillDocName("");
+    setNewBillDocDate(today);
+    setShowCreateBillModal(true);
+  };
+
+  const handleCreateBillForCustomer = async (e) => {
+    e.preventDefault();
+    if (!viewingCustomer) return;
+
+    setBillModalError("");
+    setCreatingBill(true);
+
+    try {
+      const payload = {
+        customer_id: Number(viewingCustomer.id),
+        bill_number: newBillForm.bill_number.trim(),
+        bill_date: newBillForm.bill_date,
+        amount: parseFloat(newBillForm.amount),
+        received: parseFloat(newBillForm.received || 0),
+        remarks: newBillForm.remarks.trim(),
+      };
+
+      const createRes = await billAPI.create(payload);
+
+      // Refresh customer's bills so the newly created bill appears immediately
+      const billsRes = await billAPI.getByCustomer(viewingCustomer.id);
+      const updatedBills = billsRes.data.bills || billsRes.data.data || [];
+      setCustomerBills(updatedBills);
+
+      const createdId =
+        createRes.data?.bill?.bill_id ||
+        createRes.data?.bill?.id ||
+        createRes.data?.bill_id ||
+        createRes.data?.id ||
+        createRes.data?.data?.bill_id ||
+        createRes.data?.data?.id;
+
+      const matchedBill =
+        updatedBills.find(
+          (b) => createdId && String(getBillId(b)) === String(createdId)
+        ) ||
+        updatedBills.find((b) => b.bill_number === payload.bill_number) ||
+        updatedBills[0];
+
+      let uploadWarning = "";
+      let uploadedFirstDoc = false;
+
+      // If a file was attached during bill creation, upload it to AWS S3 immediately
+      if (newBillFile && matchedBill) {
+        try {
+          const billId = getBillId(matchedBill);
+          const formDataUpload = new FormData();
+          formDataUpload.append("file", newBillFile);
+          formDataUpload.append(
+            "document_name",
+            newBillDocName.trim() || newBillFile.name.replace(/\.[^/.]+$/, "")
+          );
+          formDataUpload.append("document_date", newBillDocDate || payload.bill_date);
+
+          await documentAPI.upload(billId, formDataUpload);
+          uploadedFirstDoc = true;
+        } catch (uploadErr) {
+          uploadWarning =
+            uploadErr.response?.data?.message ||
+            "Bill was created, but the document upload failed. You can retry on the right.";
+        }
+      }
+
+      setShowCreateBillModal(false);
+
+      if (matchedBill) {
+        await loadDocumentsForBill(matchedBill, true);
+        if (uploadWarning) {
+          setDocError(uploadWarning);
+        } else {
+          setDocSuccess(
+            uploadedFirstDoc
+              ? "Bill created and document uploaded to AWS S3!"
+              : "Bill created! You can now upload S3 documents."
+          );
+        }
+      }
+    } catch (err) {
+      setBillModalError(
+        err.response?.data?.message ||
+          "Unable to create bill. Please check all required fields."
+      );
+    } finally {
+      setCreatingBill(false);
+    }
   };
 
   const handleUploadDocument = async (e) => {
@@ -312,6 +434,14 @@ export default function Customers() {
               </p>
             </div>
           </div>
+
+          <button
+            onClick={openCreateBillModal}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold transition cursor-pointer self-start sm:self-auto"
+          >
+            <FilePlus className="h-4 w-4" />
+            <span>Create Bill</span>
+          </button>
         </div>
 
         {loadingCustomerBills ? (
@@ -319,20 +449,33 @@ export default function Customers() {
             Loading customer bills and S3 documents...
           </div>
         ) : customerBills.length === 0 ? (
-          <div className="bg-white rounded-xl border border-gray-200 p-8 text-center space-y-3">
-            <p className="text-sm text-gray-600">
-              No bills found for <strong>{viewingCustomer.customer_name}</strong> yet.
-            </p>
-            <p className="text-xs text-gray-400">
-              Create a bill for this customer on the Bills page first to upload S3 documents.
-            </p>
-            <button
-              onClick={handleBackToCustomers}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-sentinel-dark text-white text-xs font-semibold hover:bg-gray-800 cursor-pointer"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              <span>Back to Customers</span>
-            </button>
+          <div className="bg-white rounded-xl border border-gray-200 p-10 text-center space-y-4">
+            <div className="space-y-1.5">
+              <p className="text-sm font-medium text-gray-700">
+                No bills found for <strong>{viewingCustomer.customer_name}</strong> yet.
+              </p>
+              <p className="text-xs text-gray-400">
+                Create a bill right here to start uploading S3 invoices, release orders, or tear sheets.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+              <button
+                onClick={openCreateBillModal}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold transition cursor-pointer"
+              >
+                <Upload className="h-4 w-4" />
+                <span>Create Bill & Upload Document</span>
+              </button>
+
+              <button
+                onClick={handleBackToCustomers}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-sentinel-dark text-white text-xs font-semibold hover:bg-gray-800 cursor-pointer"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>Back to Customers</span>
+              </button>
+            </div>
           </div>
         ) : (
           <div className="space-y-6">
@@ -410,9 +553,9 @@ export default function Customers() {
               </div>
             </div>
 
-            {/* ==================== SELECTED BILL FULL DETAILS + S3 DOCUMENTS ==================== */}
+            {/* ==================== SELECTED BILL FULL DETAILS + SIDE-BY-SIDE S3 DOCUMENTS ==================== */}
             {selectedBill && (
-              <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6 space-y-6">
+              <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6 space-y-5">
                 {/* Bill Full Info Header */}
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-gray-200 pb-4">
                   <div>
@@ -483,7 +626,7 @@ export default function Customers() {
                 </div>
 
                 {/* Remarks Box */}
-                <div className="p-4 rounded-lg bg-amber-50/60 border border-amber-200">
+                <div className="p-3.5 rounded-lg bg-amber-50/60 border border-amber-200">
                   <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-900 mb-1">
                     <MessageSquare className="h-3.5 w-3.5" />
                     <span>Remarks / Release Order Note</span>
@@ -493,162 +636,391 @@ export default function Customers() {
                   </p>
                 </div>
 
-                {/* Upload Invoice, Release Order, or Tear Sheet */}
-                <form
-                  onSubmit={handleUploadDocument}
-                  className="p-5 rounded-xl bg-gray-50 border border-dashed border-gray-300 space-y-4"
-                >
-                  <div className="text-sm font-semibold text-sentinel-dark">
-                    Upload Invoice, Release Order, or Tear Sheet
+                {/* Side-by-Side S3 Documents Section: Left = Scrollable Files, Right = Upload Form */}
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                  {/* LEFT SIDE: Attached Files (fixed-height internal scroll so page never stretches) */}
+                  <div className="lg:col-span-7 p-4 rounded-xl bg-gray-50/70 border border-gray-200 flex flex-col">
+                    <div className="flex items-center justify-between mb-3">
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-gray-600">
+                        Attached Files ({documents.length})
+                      </h4>
+                    </div>
+
+                    {loadingDocs ? (
+                      <div className="py-10 flex items-center justify-center gap-2 text-xs text-gray-500">
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        <span>Loading S3 documents...</span>
+                      </div>
+                    ) : documents.length === 0 ? (
+                      <div className="py-10 text-center text-xs text-gray-500 border border-dashed border-gray-300 rounded-lg bg-white">
+                        No files uploaded for this bill yet.
+                      </div>
+                    ) : (
+                      <ul className="space-y-2 max-h-[340px] overflow-y-auto pr-1">
+                        {documents.map((doc) => {
+                          const docId = doc.document_id || doc.id;
+                          return (
+                            <li
+                              key={docId}
+                              className="p-3 rounded-lg border border-gray-200 bg-white flex items-center justify-between gap-3 hover:border-sentinel-orange/50 transition"
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <FileText className="h-4 w-4 text-sentinel-orange shrink-0" />
+                                <div className="min-w-0">
+                                  <div className="text-xs font-semibold text-sentinel-dark truncate">
+                                    {doc.document_name ||
+                                      doc.file_name ||
+                                      doc.original_name ||
+                                      `Document #${docId}`}
+                                  </div>
+                                  <div className="text-[11px] text-gray-400">
+                                    {doc.document_date
+                                      ? new Date(doc.document_date).toLocaleDateString(
+                                          "en-IN"
+                                        )
+                                      : doc.created_at
+                                      ? new Date(doc.created_at).toLocaleDateString(
+                                          "en-IN"
+                                        )
+                                      : "Stored in AWS S3"}
+                                  </div>
+                                </div>
+                              </div>
+
+                              <button
+                                onClick={() => handleViewDocument(doc)}
+                                disabled={openingDocId === docId}
+                                className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sentinel-dark text-white text-xs font-medium hover:bg-gray-800 disabled:opacity-50 cursor-pointer"
+                              >
+                                <span>
+                                  {openingDocId === docId ? "Opening..." : "View"}
+                                </span>
+                                <ExternalLink className="h-3.5 w-3.5" />
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-medium text-gray-700 mb-1">
-                        Document Name *
-                      </label>
+                  {/* RIGHT SIDE: Compact Upload Form */}
+                  <div className="lg:col-span-5 space-y-3">
+                    <form
+                      onSubmit={handleUploadDocument}
+                      className="p-4 rounded-xl bg-gray-50 border border-dashed border-gray-300 space-y-3"
+                    >
+                      <div className="text-xs font-bold text-sentinel-dark">
+                        Upload Invoice, Release Order, or Tear Sheet
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-medium text-gray-700 mb-1">
+                          Document Name *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={docName}
+                          onChange={(e) => setDocName(e.target.value)}
+                          placeholder="e.g. Release Order / Tear Sheet"
+                          className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-medium text-gray-700 mb-1">
+                          Document Date *
+                        </label>
+                        <input
+                          type="date"
+                          required
+                          value={docDate}
+                          onChange={(e) => setDocDate(e.target.value)}
+                          className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-medium text-gray-700 mb-1">
+                          Select File (PDF / Image) *
+                        </label>
+                        <input
+                          id="cust-s3-doc-input"
+                          type="file"
+                          required
+                          accept=".pdf,.png,.jpg,.jpeg,.webp"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0] || null;
+                            setSelectedFile(file);
+                            if (file && !docName) {
+                              setDocName(file.name.replace(/\.[^/.]+$/, ""));
+                            }
+                          }}
+                          className="block w-full text-xs text-gray-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sentinel-dark file:text-white hover:file:bg-gray-800 cursor-pointer"
+                        />
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={
+                          !selectedFile || !docName.trim() || !docDate || uploadingDoc
+                        }
+                        className="w-full py-2.5 px-4 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                      >
+                        {uploadingDoc ? (
+                          <>
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                            <span>Uploading to AWS S3...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Upload className="h-4 w-4" />
+                            <span>Upload Document</span>
+                          </>
+                        )}
+                      </button>
+                    </form>
+
+                    {docSuccess && (
+                      <div className="p-3 rounded-lg bg-green-50 border border-green-300 flex items-center gap-2 text-xs text-green-800">
+                        <CheckCircle2 className="h-4 w-4 shrink-0" />
+                        <span>{docSuccess}</span>
+                      </div>
+                    )}
+
+                    {docError && (
+                      <div className="p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
+                        <AlertCircle className="h-4 w-4 shrink-0" />
+                        <span>{docError}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ==================== CREATE BILL (+ OPTIONAL UPLOAD) MODAL ==================== */}
+        {showCreateBillModal && (
+          <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+            <div className="bg-white rounded-xl border border-gray-200 shadow-lg max-w-lg w-full p-6 max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between border-b border-gray-200 pb-3 mb-4">
+                <div>
+                  <h3 className="text-base font-bold text-sentinel-dark">
+                    Create Bill for {viewingCustomer.customer_name}
+                  </h3>
+                  <p className="text-[11px] text-gray-500 mt-0.5">
+                    Record an invoice and optionally upload its first S3 document right away.
+                  </p>
+                </div>
+                <button
+                  onClick={() => setShowCreateBillModal(false)}
+                  className="text-gray-400 hover:text-gray-600 cursor-pointer"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              {billModalError && (
+                <div className="mb-4 p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{billModalError}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleCreateBillForCustomer} className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-sentinel-dark">
+                      Bill Number *
+                    </label>
+                    <div className="mt-1 relative">
+                      <FileText className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
                       <input
                         type="text"
                         required
-                        value={docName}
-                        onChange={(e) => setDocName(e.target.value)}
-                        placeholder="e.g. Release Order / Tear Sheet"
-                        className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-medium text-gray-700 mb-1">
-                        Document Date *
-                      </label>
-                      <input
-                        type="date"
-                        required
-                        value={docDate}
-                        onChange={(e) => setDocDate(e.target.value)}
-                        className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
+                        value={newBillForm.bill_number}
+                        onChange={(e) =>
+                          setNewBillForm({
+                            ...newBillForm,
+                            bill_number: e.target.value,
+                          })
+                        }
+                        placeholder="SB/2026/00126"
+                        className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
                       />
                     </div>
                   </div>
 
                   <div>
-                    <label className="block text-xs font-medium text-gray-700 mb-1">
-                      Select File (PDF / Image) *
+                    <label className="block text-xs font-medium text-sentinel-dark">
+                      Bill Date *
                     </label>
+                    <div className="mt-1 relative">
+                      <Calendar className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                      <input
+                        type="date"
+                        required
+                        value={newBillForm.bill_date}
+                        onChange={(e) =>
+                          setNewBillForm({
+                            ...newBillForm,
+                            bill_date: e.target.value,
+                          })
+                        }
+                        className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-sentinel-dark">
+                      Total Amount (₹) *
+                    </label>
+                    <div className="mt-1 relative">
+                      <IndianRupee className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        required
+                        value={newBillForm.amount}
+                        onChange={(e) =>
+                          setNewBillForm({ ...newBillForm, amount: e.target.value })
+                        }
+                        placeholder="50000"
+                        className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-sentinel-dark">
+                      Amount Received (₹)
+                    </label>
+                    <div className="mt-1 relative">
+                      <IndianRupee className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={newBillForm.received}
+                        onChange={(e) =>
+                          setNewBillForm({
+                            ...newBillForm,
+                            received: e.target.value,
+                          })
+                        }
+                        placeholder="0"
+                        className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-sentinel-dark">
+                    Remarks / Release Order Note
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={newBillForm.remarks}
+                    onChange={(e) =>
+                      setNewBillForm({ ...newBillForm, remarks: e.target.value })
+                    }
+                    placeholder="Optional RO number, edition details, or follow-up notes..."
+                    className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                  />
+                </div>
+
+                {/* Optional First Document Upload */}
+                <div className="p-3.5 rounded-xl bg-gray-50 border border-dashed border-gray-300 space-y-3">
+                  <div className="text-xs font-semibold text-sentinel-dark">
+                    Attach First S3 Document (Optional)
+                  </div>
+
+                  <div>
                     <input
-                      id="cust-s3-doc-input"
                       type="file"
-                      required
                       accept=".pdf,.png,.jpg,.jpeg,.webp"
                       onChange={(e) => {
                         const file = e.target.files?.[0] || null;
-                        setSelectedFile(file);
-                        if (file && !docName) {
-                          setDocName(file.name.replace(/\.[^/.]+$/, ""));
+                        setNewBillFile(file);
+                        if (file && !newBillDocName) {
+                          setNewBillDocName(file.name.replace(/\.[^/.]+$/, ""));
                         }
                       }}
-                      className="block w-full text-xs text-gray-600 file:mr-3 file:py-2 file:px-3.5 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sentinel-dark file:text-white hover:file:bg-gray-800 cursor-pointer"
+                      className="block w-full text-xs text-gray-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sentinel-dark file:text-white hover:file:bg-gray-800 cursor-pointer"
                     />
                   </div>
 
-                  <button
-                    type="submit"
-                    disabled={!selectedFile || !docName.trim() || !docDate || uploadingDoc}
-                    className="w-full py-2.5 px-4 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
-                  >
-                    {uploadingDoc ? (
-                      <>
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                        <span>Uploading to AWS S3...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Upload className="h-4 w-4" />
-                        <span>Upload Document</span>
-                      </>
-                    )}
-                  </button>
-                </form>
+                  {newBillFile && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-medium text-gray-700 mb-1">
+                          Document Name *
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={newBillDocName}
+                          onChange={(e) => setNewBillDocName(e.target.value)}
+                          placeholder="e.g. Release Order"
+                          className="w-full rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs focus:border-sentinel-orange focus:outline-none"
+                        />
+                      </div>
 
-                {docSuccess && (
-                  <div className="p-3 rounded-lg bg-green-50 border border-green-300 flex items-center gap-2 text-xs text-green-800">
-                    <CheckCircle2 className="h-4 w-4 shrink-0" />
-                    <span>{docSuccess}</span>
-                  </div>
-                )}
-
-                {docError && (
-                  <div className="p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
-                    <AlertCircle className="h-4 w-4 shrink-0" />
-                    <span>{docError}</span>
-                  </div>
-                )}
-
-                {/* Attached Files List */}
-                <div>
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-gray-500 mb-3">
-                    Attached Files ({documents.length})
-                  </h4>
-
-                  {loadingDocs ? (
-                    <div className="py-8 text-center text-xs text-gray-500">
-                      Loading S3 documents...
+                      <div>
+                        <label className="block text-[11px] font-medium text-gray-700 mb-1">
+                          Document Date *
+                        </label>
+                        <input
+                          type="date"
+                          required
+                          value={newBillDocDate}
+                          onChange={(e) => setNewBillDocDate(e.target.value)}
+                          className="w-full rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs focus:border-sentinel-orange focus:outline-none"
+                        />
+                      </div>
                     </div>
-                  ) : documents.length === 0 ? (
-                    <div className="py-8 text-center text-xs text-gray-500 border border-gray-200 rounded-lg">
-                      No files uploaded for this bill yet.
-                    </div>
-                  ) : (
-                    <ul className="space-y-2.5">
-                      {documents.map((doc) => {
-                        const docId = doc.document_id || doc.id;
-                        return (
-                          <li
-                            key={docId}
-                            className="p-3.5 rounded-xl border border-gray-200 bg-white flex items-center justify-between gap-3 hover:bg-gray-50"
-                          >
-                            <div className="flex items-center gap-3 min-w-0">
-                              <FileText className="h-4 w-4 text-sentinel-orange shrink-0" />
-                              <div className="min-w-0">
-                                <div className="text-xs font-semibold text-sentinel-dark truncate">
-                                  {doc.document_name ||
-                                    doc.file_name ||
-                                    doc.original_name ||
-                                    `Document #${docId}`}
-                                </div>
-                                <div className="text-[11px] text-gray-400">
-                                  {doc.document_date
-                                    ? new Date(doc.document_date).toLocaleDateString("en-IN")
-                                    : doc.created_at
-                                    ? new Date(doc.created_at).toLocaleDateString("en-IN")
-                                    : "Stored in AWS S3"}
-                                </div>
-                              </div>
-                            </div>
-
-                            <button
-                              onClick={() => handleViewDocument(doc)}
-                              disabled={openingDocId === docId}
-                              className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sentinel-dark text-white text-xs font-medium hover:bg-gray-800 disabled:opacity-50 cursor-pointer"
-                            >
-                              <span>{openingDocId === docId ? "Opening..." : "View"}</span>
-                              <ExternalLink className="h-3.5 w-3.5" />
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
                   )}
                 </div>
-              </div>
-            )}
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowCreateBillModal(false)}
+                    className="px-4 py-2 rounded-lg border border-gray-300 text-xs font-medium text-gray-700 hover:bg-gray-50 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={creatingBill}
+                    className="px-4 py-2 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                  >
+                    {creatingBill
+                      ? newBillFile
+                        ? "Saving Bill & Uploading..."
+                        : "Saving Bill..."
+                      : newBillFile
+                      ? "Save Bill & Upload"
+                      : "Save Bill"}
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
         )}
       </div>
     );
   }
 
-  // ==================== 1ST PAGE: CUSTOMERS & DEPARTMENTS TABLE ====================
+  // 1ST PAGE: CUSTOMERS & DEPARTMENTS TABLE
   return (
     <div className="space-y-6">
       {/* Header & Action */}
@@ -860,20 +1232,25 @@ export default function Customers() {
 
               <div>
                 <label className="block text-xs font-medium text-sentinel-dark">
-                  Phone Number (7–20 characters) *
+                  Phone Number (10 digits) *
                 </label>
                 <div className="mt-1 relative">
                   <Phone className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
                   <input
-                    type="text"
+                    type="tel"
+                    inputMode="numeric"
                     required
-                    minLength={7}
-                    maxLength={20}
+                    minLength={10}
+                    maxLength={10}
+                    pattern="[0-9]{10}"
                     value={formData.phone_number}
-                    onChange={(e) =>
-                      setFormData({ ...formData, phone_number: e.target.value })
-                    }
-                    placeholder="+919876543210"
+                    onChange={(e) => {
+                      const digitsOnly = e.target.value
+                        .replace(/\D/g, "")
+                        .slice(0, 10);
+                      setFormData({ ...formData, phone_number: digitsOnly });
+                    }}
+                    placeholder="9876543210"
                     className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
                   />
                 </div>

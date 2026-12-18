@@ -151,7 +151,7 @@ export default function Layout() {
               className="shrink-0 inline-flex items-center gap-1.5 md:gap-2 px-2.5 py-1.5 md:px-3.5 md:py-2 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-xs font-semibold text-sentinel-dark transition cursor-pointer"
             >
               <UserPlus className="h-4 w-4 text-sentinel-orange shrink-0" />
-              <span className="hidden sm:inline">Admin Registration</span>
+              <span className="hidden sm:inline">User Management</span>
               <span className="sm:hidden">Admin</span>
             </button>
           )}

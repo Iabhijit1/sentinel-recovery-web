@@ -38,7 +38,6 @@ export default function Users() {
   const [editForm, setEditForm] = useState({
     name: "",
     email: "",
-    phone_number: "",
     role: "user",
     password: "",
   });
@@ -94,14 +93,13 @@ export default function Users() {
     setEditForm({
       name: u.name || "",
       email: u.email || "",
-      phone_number: u.phone_number || "",
       role: u.role || "user",
       password: "",
     });
     setError("");
   };
 
-    // Update user details / role / password
+  // Update user details / role / password
   const handleUpdate = async (e) => {
     e.preventDefault();
     if (!editingUser) return;
@@ -111,7 +109,6 @@ export default function Users() {
     const payload = {
       name: editForm.name.trim(),
       email: editForm.email.trim(),
-      phone_number: editForm.phone_number.trim() || null,
       role: editForm.role,
     };
     if (editForm.password.trim()) {
@@ -121,11 +118,10 @@ export default function Users() {
     try {
       await userAPI.update(editingUser.id, payload);
 
-      if (editingUser.id === currentUser?.id) {
+      if (String(editingUser.id) === String(currentUser?.id)) {
         updateUser({
           name: payload.name,
           email: payload.email,
-          phone_number: payload.phone_number,
           role: payload.role,
         });
       }
@@ -142,7 +138,7 @@ export default function Users() {
 
   // Activate / Deactivate user
   const handleToggleStatus = async (u) => {
-    if (u.id === currentUser?.id) {
+    if (String(u.id) === String(currentUser?.id)) {
       setError("You cannot deactivate your own active admin account.");
       return;
     }
@@ -222,7 +218,6 @@ export default function Users() {
                 <tr className="bg-gray-50 border-b border-gray-200 text-xs uppercase text-gray-500">
                   <th className="py-3 px-4 font-semibold">Name</th>
                   <th className="py-3 px-4 font-semibold">Email</th>
-                  <th className="py-3 px-4 font-semibold">Phone</th>
                   <th className="py-3 px-4 font-semibold">Role</th>
                   <th className="py-3 px-4 font-semibold">Status</th>
                   <th className="py-3 px-4 font-semibold text-right">Actions</th>
@@ -237,9 +232,6 @@ export default function Users() {
                         {u.name}
                       </td>
                       <td className="py-3 px-4 text-gray-600">{u.email}</td>
-                      <td className="py-3 px-4 text-gray-500">
-                        {u.phone_number || "—"}
-                      </td>
                       <td className="py-3 px-4">
                         <span
                           className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold ${
@@ -278,7 +270,10 @@ export default function Users() {
 
                         <button
                           onClick={() => handleToggleStatus(u)}
-                          disabled={togglingId === u.id || u.id === currentUser?.id}
+                          disabled={
+                            togglingId === u.id ||
+                            String(u.id) === String(currentUser?.id)
+                          }
                           className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium transition cursor-pointer disabled:opacity-40 ${
                             isActive
                               ? "bg-red-50 text-red-700 hover:bg-red-100 border border-red-200"
@@ -437,21 +432,6 @@ export default function Users() {
                   required
                   value={editForm.email}
                   onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
-                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">
-                  Phone Number (optional)
-                </label>
-                <input
-                  type="text"
-                  value={editForm.phone_number}
-                  onChange={(e) =>
-                    setEditForm({ ...editForm, phone_number: e.target.value })
-                  }
-                  placeholder="+919876543210"
                   className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
                 />
               </div>

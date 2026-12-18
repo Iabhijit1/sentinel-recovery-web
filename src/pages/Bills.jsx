@@ -44,7 +44,7 @@ export default function Bills() {
   const [creatingBill, setCreatingBill] = useState(false);
   const [modalError, setModalError] = useState("");
 
-  // S3 Document Drawer state
+  // S3 Document Panel state
   const [selectedBill, setSelectedBill] = useState(null);
   const [documents, setDocuments] = useState([]);
   const [loadingDocs, setLoadingDocs] = useState(false);
@@ -147,7 +147,7 @@ export default function Bills() {
     }
   };
 
-  // ==================== S3 DOCUMENTS HANDLERS ====================
+  //S3 DOCUMENTS HANDLERS
   const getBillId = (bill) => bill?.bill_id || bill?.id;
 
   const openDocumentDrawer = async (bill) => {
@@ -238,7 +238,7 @@ export default function Bills() {
     }).format(num);
   };
 
-    const getStatusBadge = (bill) => {
+  const getStatusBadge = (bill) => {
     const amount = Number(bill.amount || 0);
     const received = Number(bill.received || 0);
     const status = (bill.status || "").toLowerCase();
@@ -267,7 +267,6 @@ export default function Bills() {
       </span>
     );
   };
-
 
   return (
     <div className="space-y-6">
@@ -329,7 +328,7 @@ export default function Bills() {
               className="pl-10 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
             />
           </div>
-                    <button
+          <button
             type="submit"
             className="px-4 py-2 rounded-lg bg-sentinel-dark text-white text-sm font-medium hover:bg-gray-800 cursor-pointer"
           >
@@ -385,6 +384,7 @@ export default function Bills() {
                   <th className="py-3 px-4 text-right">Received</th>
                   <th className="py-3 px-4 text-right">Pending Due</th>
                   <th className="py-3 px-4">Status</th>
+                  <th className="py-3 px-4 font-semibold">Remark</th>
                   <th className="py-3 px-4 text-right">S3 Files</th>
                 </tr>
               </thead>
@@ -418,6 +418,12 @@ export default function Bills() {
                         {formatCurrency(pending)}
                       </td>
                       <td className="py-3 px-4">{getStatusBadge(bill)}</td>
+                      <td
+                        className="py-3 px-4 text-gray-600 max-w-[200px] truncate"
+                        title={bill.remark || bill.remarks || ""}
+                      >
+                        {bill.remark || bill.remarks || "—"}
+                      </td>
                       <td className="py-3 px-4 text-right">
                         <button
                           onClick={() => openDocumentDrawer(bill)}
@@ -436,7 +442,7 @@ export default function Bills() {
         )}
       </div>
 
-      {/* ==================== CREATE BILL MODAL ==================== */}
+      {/*CREATE BILL MODAL*/}
       {showCreateModal && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-xl border border-gray-200 shadow-lg max-w-md w-full p-6">
@@ -602,19 +608,20 @@ export default function Bills() {
         </div>
       )}
 
-      {/* ==================== S3 DOCUMENTS DRAWER ==================== */}
+      {/*S3 DOCUMENTS SPLIT MODAL */}
       {selectedBill && (
-        <div className="fixed inset-0 bg-black/50 flex justify-end z-50">
-          <div className="bg-white w-full max-w-lg h-full flex flex-col shadow-xl border-l border-gray-200">
-            {/* Drawer Header */}
-            <div className="p-5 border-b border-gray-200 flex items-center justify-between">
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+          <div className="bg-white w-full max-w-4xl max-h-[85vh] rounded-xl flex flex-col shadow-xl border border-gray-200 overflow-hidden">
+            {/* Modal Header */}
+            <div className="px-5 py-4 border-b border-gray-200 flex items-center justify-between shrink-0">
               <div>
                 <h3 className="text-base font-bold text-sentinel-dark">
                   S3 Documents • {selectedBill.bill_number}
                 </h3>
                 <p className="text-xs text-gray-500 mt-0.5">
-                  {selectedBill.customer_name || `Customer #${selectedBill.customer_id}`} •{" "}
-                  {formatCurrency(selectedBill.amount)}
+                  {selectedBill.customer_name ||
+                    `Customer #${selectedBill.customer_id}`}{" "}
+                  • {formatCurrency(selectedBill.amount)}
                 </p>
               </div>
               <button
@@ -625,18 +632,82 @@ export default function Bills() {
               </button>
             </div>
 
-            {/* Drawer Body */}
-            <div className="flex-1 overflow-y-auto p-5 space-y-5">
-              {/* Upload Section */}
-              <form
-                onSubmit={handleUploadDocument}
-                className="p-4 rounded-xl bg-gray-50 border border-dashed border-gray-300 space-y-3"
-              >
-                <div className="text-xs font-semibold text-sentinel-dark">
-                  Upload Invoice, Release Order, or Tear Sheet
+            {/* Split Body: Left = Attached Files, Right = Upload Form */}
+            <div className="flex-1 overflow-y-auto md:overflow-hidden grid grid-cols-1 md:grid-cols-12">
+              {/* LEFT SIDE: Scrollable Attached Files List */}
+              <div className="md:col-span-7 p-5 md:border-r border-gray-200 flex flex-col md:overflow-hidden bg-gray-50/50">
+                <div className="flex items-center justify-between mb-3 shrink-0">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-gray-500">
+                    Attached Files ({documents.length})
+                  </h4>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {loadingDocs ? (
+                  <div className="py-10 flex items-center justify-center gap-2 text-xs text-gray-500">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Loading S3 documents...</span>
+                  </div>
+                ) : documents.length === 0 ? (
+                  <div className="py-10 text-center text-xs text-gray-500 border border-dashed border-gray-300 rounded-lg bg-white">
+                    No files uploaded for this bill yet.
+                  </div>
+                ) : (
+                  <ul className="space-y-2 md:flex-1 md:overflow-y-auto pr-1">
+                    {documents.map((doc) => {
+                      const docId = doc.document_id || doc.id;
+                      return (
+                        <li
+                          key={docId}
+                          className="p-3 rounded-lg border border-gray-200 bg-white flex items-center justify-between gap-3 hover:border-sentinel-orange/50 transition"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <FileText className="h-4 w-4 text-sentinel-orange shrink-0" />
+                            <div className="min-w-0">
+                              <div className="text-xs font-semibold text-sentinel-dark truncate">
+                                {doc.document_name ||
+                                  doc.file_name ||
+                                  doc.original_name ||
+                                  `Document #${docId}`}
+                              </div>
+                              <div className="text-[11px] text-gray-400">
+                                {doc.document_date
+                                  ? new Date(doc.document_date).toLocaleDateString(
+                                      "en-IN"
+                                    )
+                                  : doc.created_at
+                                  ? new Date(doc.created_at).toLocaleString("en-IN")
+                                  : "Stored in AWS S3"}
+                              </div>
+                            </div>
+                          </div>
+
+                          <button
+                            onClick={() => handleViewDocument(doc)}
+                            disabled={openingDocId === docId}
+                            className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sentinel-dark text-white text-[11px] font-medium hover:bg-gray-800 disabled:opacity-50 cursor-pointer"
+                          >
+                            <span>
+                              {openingDocId === docId ? "Opening..." : "View"}
+                            </span>
+                            <ExternalLink className="h-3 w-3" />
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+
+              {/* RIGHT SIDE: Upload Form */}
+              <div className="md:col-span-5 p-5 flex flex-col justify-start space-y-4 bg-white md:overflow-y-auto">
+                <form
+                  onSubmit={handleUploadDocument}
+                  className="p-4 rounded-xl bg-gray-50 border border-dashed border-gray-300 space-y-3"
+                >
+                  <div className="text-xs font-semibold text-sentinel-dark">
+                    Upload Invoice, Release Order, or Tear Sheet
+                  </div>
+
                   <div>
                     <label className="block text-[11px] font-medium text-gray-700 mb-1">
                       Document Name *
@@ -663,115 +734,60 @@ export default function Bills() {
                       className="w-full rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs focus:border-sentinel-orange focus:outline-none"
                     />
                   </div>
-                </div>
 
-                <div>
-                  <label className="block text-[11px] font-medium text-gray-700 mb-1">
-                    Select File (PDF / Image) *
-                  </label>
-                  <input
-                    id="s3-doc-input"
-                    type="file"
-                    required
-                    accept=".pdf,.png,.jpg,.jpeg,.webp"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0] || null;
-                      setSelectedFile(file);
-                      if (file && !docName) {
-                        setDocName(file.name.replace(/\.[^/.]+$/, ""));
-                      }
-                    }}
-                    className="block w-full text-xs text-gray-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sentinel-dark file:text-white hover:file:bg-gray-800 cursor-pointer"
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  disabled={!selectedFile || !docName.trim() || !docDate || uploadingDoc}
-                  className="w-full py-2 px-4 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
-                >
-                  {uploadingDoc ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      <span>Uploading to AWS S3...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Upload className="h-4 w-4" />
-                      <span>Upload Document</span>
-                    </>
-                  )}
-                </button>
-              </form>
-
-              {docSuccess && (
-                <div className="p-3 rounded-lg bg-green-50 border border-green-300 flex items-center gap-2 text-xs text-green-800">
-                  <CheckCircle2 className="h-4 w-4 shrink-0" />
-                  <span>{docSuccess}</span>
-                </div>
-              )}
-
-              {docError && (
-                <div className="p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
-                  <AlertCircle className="h-4 w-4 shrink-0" />
-                  <span>{docError}</span>
-                </div>
-              )}
-
-              {/* Attached Documents List */}
-              <div>
-                <h4 className="text-xs font-bold uppercase tracking-wider text-gray-500 mb-3">
-                  Attached Files ({documents.length})
-                </h4>
-
-                {loadingDocs ? (
-                  <div className="py-8 text-center text-xs text-gray-500">
-                    Loading S3 documents...
+                  <div>
+                    <label className="block text-[11px] font-medium text-gray-700 mb-1">
+                      Select File (PDF / Image) *
+                    </label>
+                    <input
+                      id="s3-doc-input"
+                      type="file"
+                      required
+                      accept=".pdf,.png,.jpg,.jpeg,.webp"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0] || null;
+                        setSelectedFile(file);
+                        if (file && !docName) {
+                          setDocName(file.name.replace(/\.[^/.]+$/, ""));
+                        }
+                      }}
+                      className="block w-full text-xs text-gray-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sentinel-dark file:text-white hover:file:bg-gray-800 cursor-pointer"
+                    />
                   </div>
-                ) : documents.length === 0 ? (
-                  <div className="py-8 text-center text-xs text-gray-500 border border-gray-200 rounded-lg">
-                    No files uploaded for this bill yet.
-                  </div>
-                ) : (
-                  <ul className="space-y-2">
-                    {documents.map((doc) => {
-                      const docId = doc.document_id || doc.id;
-                      return (
-                        <li
-                          key={docId}
-                          className="p-3 rounded-lg border border-gray-200 bg-white flex items-center justify-between gap-3 hover:bg-gray-50"
-                        >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <FileText className="h-4 w-4 text-sentinel-orange shrink-0" />
-                            <div className="min-w-0">
-                              <div className="text-xs font-semibold text-sentinel-dark truncate">
-                                {doc.document_name ||
-                                  doc.file_name ||
-                                  doc.original_name ||
-                                  `Document #${docId}`}
-                              </div>
-                              <div className="text-[11px] text-gray-400">
-                                {doc.document_date
-                                  ? new Date(doc.document_date).toLocaleDateString("en-IN")
-                                  : doc.created_at
-                                  ? new Date(doc.created_at).toLocaleString("en-IN")
-                                  : "Stored in AWS S3"}
-                              </div>
-                            </div>
-                          </div>
 
-                          <button
-                            onClick={() => handleViewDocument(doc)}
-                            disabled={openingDocId === docId}
-                            className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sentinel-dark text-white text-[11px] font-medium hover:bg-gray-800 disabled:opacity-50 cursor-pointer"
-                          >
-                            <span>{openingDocId === docId ? "Opening..." : "View"}</span>
-                            <ExternalLink className="h-3 w-3" />
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
+                  <button
+                    type="submit"
+                    disabled={
+                      !selectedFile || !docName.trim() || !docDate || uploadingDoc
+                    }
+                    className="w-full py-2 px-4 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                  >
+                    {uploadingDoc ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        <span>Uploading to AWS S3...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Upload className="h-4 w-4" />
+                        <span>Upload Document</span>
+                      </>
+                    )}
+                  </button>
+                </form>
+
+                {docSuccess && (
+                  <div className="p-3 rounded-lg bg-green-50 border border-green-300 flex items-center gap-2 text-xs text-green-800">
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                    <span>{docSuccess}</span>
+                  </div>
+                )}
+
+                {docError && (
+                  <div className="p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    <span>{docError}</span>
+                  </div>
                 )}
               </div>
             </div>
