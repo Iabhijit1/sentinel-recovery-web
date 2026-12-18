@@ -94,17 +94,18 @@ export default function Layout() {
             <p className="text-xs text-gray-500">The Sentinel</p>
           </div>
 
-          {/* Admin-only button — wire to Admin Registration / Users page later */}
+                    {/* Admin-only button */}
           {user?.role === "admin" && (
             <button
               type="button"
-              onClick={() => {}}
+              onClick={() => navigate("/users")}
               className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-xs font-semibold text-sentinel-dark transition cursor-pointer"
             >
               <UserPlus className="h-4 w-4 text-sentinel-orange" />
               <span>Admin Registration</span>
             </button>
           )}
+
         </header>
 
         <main className="flex-1 overflow-y-auto p-6">
