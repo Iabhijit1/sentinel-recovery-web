@@ -18,7 +18,7 @@ export default function Login() {
   useEffect(() => {
     if (searchParams.get("reason") === "session_expired") {
       setSessionExpiredMsg(
-        "Your session expired because your account was signed in elsewhere. Please login again."
+        "Your session has expired"
       );
     }
   }, [searchParams]);
