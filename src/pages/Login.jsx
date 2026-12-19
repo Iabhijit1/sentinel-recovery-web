@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { Mail, Lock, AlertCircle, ArrowRight } from "lucide-react";
+import { Mail, Lock, AlertCircle, CheckCircle2 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import sentinelLogo from "../assets/logo-mark.png";
 
@@ -13,13 +13,19 @@ export default function Login() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [sessionExpiredMsg, setSessionExpiredMsg] = useState("");
+  const [passwordChangedMsg, setPasswordChangedMsg] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    if (searchParams.get("reason") === "session_expired") {
-      setSessionExpiredMsg(
-        "Your session has expired"
+    const reason = searchParams.get("reason");
+    if (reason === "session_expired") {
+      setSessionExpiredMsg("Your session has expired");
+      setPasswordChangedMsg("");
+    } else if (reason === "password_changed") {
+      setPasswordChangedMsg(
+        "Password changed successfully. Please login again with your new password."
       );
+      setSessionExpiredMsg("");
     }
   }, [searchParams]);
 
@@ -27,6 +33,7 @@ export default function Login() {
     e.preventDefault();
     setError("");
     setSessionExpiredMsg("");
+    setPasswordChangedMsg("");
     setSubmitting(true);
 
     try {
@@ -65,6 +72,13 @@ export default function Login() {
 
       <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md">
         <div className="bg-white py-8 px-6 shadow-md rounded-xl border border-gray-200 sm:px-10">
+          {passwordChangedMsg && (
+            <div className="mb-4 p-3 rounded-lg bg-green-50 border border-green-300 flex items-center gap-2 text-xs text-green-800">
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-green-600" />
+              <span>{passwordChangedMsg}</span>
+            </div>
+          )}
+
           {sessionExpiredMsg && (
             <div className="mb-4 p-3 rounded-lg bg-amber-50 border border-amber-300 flex items-center gap-2 text-xs text-amber-800">
               <AlertCircle className="h-4 w-4 shrink-0 text-amber-600" />

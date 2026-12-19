@@ -20,6 +20,7 @@ import {
   IndianRupee,
   MessageSquare,
   Pencil,
+  ChevronRight,
 } from "lucide-react";
 import { customerAPI, billAPI, documentAPI } from "../services/api";
 
@@ -52,7 +53,7 @@ export default function Customers() {
   const [updatingCustomer, setUpdatingCustomer] = useState(false);
   const [editCustomerError, setEditCustomerError] = useState("");
 
-  // Selected Customer Detail & S3 Documents View State
+  // Selected Customer Detail & Bill Detail Page State
   const [viewingCustomer, setViewingCustomer] = useState(null);
   const [customerBills, setCustomerBills] = useState([]);
   const [selectedBill, setSelectedBill] = useState(null);
@@ -110,6 +111,12 @@ export default function Customers() {
   const [editDocError, setEditDocError] = useState("");
 
   const hasFetched = useRef(false);
+
+  const scrollToTop = () => {
+    const mainEl = document.querySelector("main");
+    if (mainEl) mainEl.scrollTo({ top: 0, behavior: "instant" });
+    window.scrollTo({ top: 0, behavior: "instant" });
+  };
 
   const toDateInputValue = (dateVal) => {
     if (!dateVal) return "";
@@ -275,7 +282,7 @@ export default function Customers() {
     }
   };
 
-  // ==================== VIEW CUSTOMER & S3 DOCUMENTS ====================
+  // ==================== VIEW CUSTOMER, BILLS & S3 DOCUMENTS ====================
   const getBillId = (bill) => bill?.bill_id || bill?.id;
 
   const loadDocumentsForBill = async (bill, forceRefresh = false) => {
@@ -286,6 +293,8 @@ export default function Customers() {
     setDocDate(new Date().toISOString().split("T")[0]);
     setDocError("");
     setDocSuccess("");
+    setDetailSuccessMsg("");
+    scrollToTop();
 
     // Use embedded documents from billAPI.getByCustomer if already loaded
     if (!forceRefresh && Array.isArray(bill.documents)) {
@@ -318,16 +327,12 @@ export default function Customers() {
     setDocSuccess("");
     setDetailSuccessMsg("");
     setLoadingCustomerBills(true);
+    scrollToTop();
 
     try {
       const res = await billAPI.getByCustomer(customer.id);
       const matched = res.data.bills || res.data.data || [];
       setCustomerBills(matched);
-
-      // Automatically select the first bill so its details and S3 documents appear
-      if (matched.length > 0) {
-        await loadDocumentsForBill(matched[0]);
-      }
     } catch (err) {
       setDocError(
         err.response?.data?.message || "Could not load bills for this customer."
@@ -335,6 +340,18 @@ export default function Customers() {
     } finally {
       setLoadingCustomerBills(false);
     }
+  };
+
+  const handleBackToBills = () => {
+    setSelectedBill(null);
+    setDocuments([]);
+    setSelectedFile(null);
+    setDocName("");
+    setDocError("");
+    setDocSuccess("");
+    setDetailSuccessMsg("");
+    setEditingDoc(null);
+    scrollToTop();
   };
 
   const handleBackToCustomers = () => {
@@ -348,6 +365,7 @@ export default function Customers() {
     setShowCreateBillModal(false);
     setEditingBill(null);
     setEditingDoc(null);
+    scrollToTop();
   };
 
   // ==================== CREATE BILL HANDLERS ====================
@@ -468,8 +486,14 @@ export default function Customers() {
     setEditBillForm({
       bill_number: bill.bill_number || "",
       bill_date: toDateInputValue(bill.bill_date),
-      amount: bill.amount !== undefined && bill.amount !== null ? String(Number(bill.amount)) : "",
-      received: bill.received !== undefined && bill.received !== null ? String(Number(bill.received)) : "0",
+      amount:
+        bill.amount !== undefined && bill.amount !== null
+          ? String(Number(bill.amount))
+          : "",
+      received:
+        bill.received !== undefined && bill.received !== null
+          ? String(Number(bill.received))
+          : "0",
       remarks: bill.remarks ?? bill.remark ?? "",
     });
   };
@@ -902,14 +926,613 @@ export default function Customers() {
     );
   };
 
-  // ==================== 2ND PAGE: CUSTOMER BILLS & S3 DOCUMENTS VIEW ====================
-  if (viewingCustomer) {
+  // ==================== SHARED EDIT BILL MODAL ====================
+  const renderEditBillModal = () => {
+    if (!editingBill) return null;
+
+    return (
+      <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+        <div className="bg-white rounded-xl border border-gray-200 shadow-lg max-w-md w-full p-6">
+          <div className="flex items-center justify-between border-b border-gray-200 pb-3 mb-4">
+            <div>
+              <h3 className="text-base font-bold text-sentinel-dark">
+                Edit Bill • {editingBill.bill_number}
+              </h3>
+              <p className="text-[11px] text-gray-500 mt-0.5">
+                Pending due and payment status are recalculated automatically.
+              </p>
+            </div>
+            <button
+              onClick={() => setEditingBill(null)}
+              className="text-gray-400 hover:text-gray-600 cursor-pointer"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+
+          {editBillError && (
+            <div className="mb-4 p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{editBillError}</span>
+            </div>
+          )}
+
+          <form onSubmit={handleUpdateBill} className="space-y-4">
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-sentinel-dark">
+                  Bill Number *
+                </label>
+                <div className="mt-1 relative">
+                  <FileText className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                  <input
+                    type="text"
+                    required
+                    value={editBillForm.bill_number}
+                    onChange={(e) =>
+                      setEditBillForm({
+                        ...editBillForm,
+                        bill_number: e.target.value,
+                      })
+                    }
+                    className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-sentinel-dark">
+                  Bill Date *
+                </label>
+                <div className="mt-1 relative">
+                  <Calendar className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                  <input
+                    type="date"
+                    required
+                    value={editBillForm.bill_date}
+                    onChange={(e) =>
+                      setEditBillForm({
+                        ...editBillForm,
+                        bill_date: e.target.value,
+                      })
+                    }
+                    className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-sentinel-dark">
+                  Total Amount (₹) *
+                </label>
+                <div className="mt-1 relative">
+                  <IndianRupee className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    required
+                    value={editBillForm.amount}
+                    onChange={(e) =>
+                      setEditBillForm({ ...editBillForm, amount: e.target.value })
+                    }
+                    className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-sentinel-dark">
+                  Amount Received (₹)
+                </label>
+                <div className="mt-1 relative">
+                  <IndianRupee className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={editBillForm.received}
+                    onChange={(e) =>
+                      setEditBillForm({
+                        ...editBillForm,
+                        received: e.target.value,
+                      })
+                    }
+                    className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-sentinel-dark">
+                Remarks / Release Order Note
+              </label>
+              <textarea
+                rows={2}
+                value={editBillForm.remarks}
+                onChange={(e) =>
+                  setEditBillForm({ ...editBillForm, remarks: e.target.value })
+                }
+                placeholder="Optional RO number, edition details, or follow-up notes..."
+                className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingBill(null)}
+                className="px-4 py-2 rounded-lg border border-gray-300 text-xs font-medium text-gray-700 hover:bg-gray-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={updatingBill}
+                className="px-4 py-2 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+              >
+                {updatingBill ? "Updating..." : "Save Changes"}
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    );
+  };
+
+  // ==================== 3RD PAGE: DEDICATED BILL DETAILS & S3 DOCUMENTS VIEW ====================
+  if (viewingCustomer && selectedBill) {
     return (
       <div className="space-y-6">
+        {/* Breadcrumb Trail */}
+        <nav className="flex items-center gap-1.5 text-xs text-gray-500 flex-wrap">
+          <button
+            type="button"
+            onClick={handleBackToCustomers}
+            className="hover:text-sentinel-orange transition cursor-pointer"
+          >
+            Customers
+          </button>
+          <ChevronRight className="h-3.5 w-3.5 text-gray-400" />
+          <button
+            type="button"
+            onClick={handleBackToBills}
+            className="hover:text-sentinel-orange transition cursor-pointer"
+          >
+            {viewingCustomer.customer_name}
+          </button>
+          <ChevronRight className="h-3.5 w-3.5 text-gray-400" />
+          <span className="font-semibold text-sentinel-dark font-mono">
+            {selectedBill.bill_number}
+          </span>
+        </nav>
+
         {/* Top Back Header */}
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div className="flex items-center gap-3">
             <button
+              type="button"
+              onClick={handleBackToBills}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-xs font-semibold text-sentinel-dark transition cursor-pointer"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              <span>Back to Bills</span>
+            </button>
+            <div>
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <h1 className="text-xl font-bold text-sentinel-dark">
+                  Bill Details • {selectedBill.bill_number}
+                </h1>
+                {getStatusBadge(selectedBill)}
+              </div>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Bill ID #{getBillId(selectedBill)} •{" "}
+                {selectedBill.customer_name || viewingCustomer.customer_name}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => openEditBillModal(selectedBill)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-xs font-semibold text-sentinel-dark transition cursor-pointer self-start sm:self-auto"
+          >
+            <Pencil className="h-3.5 w-3.5 text-sentinel-orange" />
+            <span>Edit Bill</span>
+          </button>
+        </div>
+
+        {detailSuccessMsg && (
+          <div className="p-3 rounded-lg bg-green-50 border border-green-300 flex items-center justify-between text-xs text-green-800">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <span>{detailSuccessMsg}</span>
+            </div>
+            <button
+              onClick={() => setDetailSuccessMsg("")}
+              className="cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+
+        {/* Main Bill Details + S3 Documents Card */}
+        <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6 space-y-5">
+          {/* Financial & Metadata Grid */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="p-3.5 rounded-lg bg-gray-50 border border-gray-200">
+              <div className="flex items-center gap-1.5 text-[11px] text-gray-500">
+                <IndianRupee className="h-3.5 w-3.5" />
+                <span>Total Amount</span>
+              </div>
+              <div className="mt-1 text-sm font-bold font-mono text-sentinel-dark">
+                {formatCurrency(selectedBill.amount)}
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-lg bg-green-50 border border-green-200">
+              <div className="flex items-center gap-1.5 text-[11px] text-green-700">
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                <span>Received</span>
+              </div>
+              <div className="mt-1 text-sm font-bold font-mono text-green-800">
+                {formatCurrency(selectedBill.received)}
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-lg bg-red-50 border border-red-200">
+              <div className="flex items-center gap-1.5 text-[11px] text-red-700">
+                <AlertCircle className="h-3.5 w-3.5" />
+                <span>Pending Due</span>
+              </div>
+              <div className="mt-1 text-sm font-bold font-mono text-red-800">
+                {formatCurrency(
+                  selectedBill.pending !== undefined
+                    ? selectedBill.pending
+                    : Math.max(
+                        0,
+                        Number(selectedBill.amount || 0) -
+                          Number(selectedBill.received || 0)
+                      )
+                )}
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-lg bg-gray-50 border border-gray-200">
+              <div className="flex items-center gap-1.5 text-[11px] text-gray-500">
+                <Calendar className="h-3.5 w-3.5" />
+                <span>Bill Date</span>
+              </div>
+              <div className="mt-1 text-sm font-bold text-sentinel-dark">
+                {selectedBill.bill_date
+                  ? new Date(selectedBill.bill_date).toLocaleDateString("en-IN")
+                  : "—"}
+              </div>
+            </div>
+          </div>
+
+          {/* Remarks Box */}
+          <div className="p-3.5 rounded-lg bg-amber-50/60 border border-amber-200">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-900 mb-1">
+              <MessageSquare className="h-3.5 w-3.5" />
+              <span>Remarks / Release Order Note</span>
+            </div>
+            <p className="text-xs text-gray-800 whitespace-pre-wrap">
+              {selectedBill.remarks ||
+                selectedBill.remark ||
+                "No remarks recorded for this bill."}
+            </p>
+          </div>
+
+          {/* Side-by-Side S3 Documents Section: Left = Scrollable Files, Right = Upload Form */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            {/* LEFT SIDE: Attached Files */}
+            <div className="lg:col-span-7 p-4 rounded-xl bg-gray-50/70 border border-gray-200 flex flex-col">
+              <div className="flex items-center justify-between mb-3">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-gray-600">
+                  Attached Files ({documents.length})
+                </h4>
+              </div>
+
+              {loadingDocs ? (
+                <div className="py-10 flex items-center justify-center gap-2 text-xs text-gray-500">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>Loading S3 documents...</span>
+                </div>
+              ) : documents.length === 0 ? (
+                <div className="py-10 text-center text-xs text-gray-500 border border-dashed border-gray-300 rounded-lg bg-white">
+                  No files uploaded for this bill yet.
+                </div>
+              ) : (
+                <ul className="space-y-2 max-h-96 overflow-y-auto pr-1">
+                  {documents.map((doc) => {
+                    const docId = doc.document_id || doc.id;
+                    return (
+                      <li
+                        key={docId}
+                        className="p-3 rounded-lg border border-gray-200 bg-white flex items-center justify-between gap-3 hover:border-sentinel-orange/50 transition"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <FileText className="h-4 w-4 text-sentinel-orange shrink-0" />
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-sentinel-dark truncate">
+                              {doc.document_name ||
+                                doc.file_name ||
+                                doc.original_name ||
+                                `Document #${docId}`}
+                            </div>
+                            <div className="text-[11px] text-gray-400">
+                              {doc.document_date
+                                ? new Date(doc.document_date).toLocaleDateString(
+                                    "en-IN"
+                                  )
+                                : doc.created_at
+                                ? new Date(doc.created_at).toLocaleDateString(
+                                    "en-IN"
+                                  )
+                                : "Stored in AWS S3"}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => openEditDocModal(doc)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-xs font-medium text-sentinel-dark cursor-pointer"
+                          >
+                            <Pencil className="h-3 w-3 text-sentinel-orange" />
+                            <span>Edit</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleViewDocument(doc)}
+                            disabled={openingDocId === docId}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sentinel-dark text-white text-xs font-medium hover:bg-gray-800 disabled:opacity-50 cursor-pointer"
+                          >
+                            <span>
+                              {openingDocId === docId ? "Opening..." : "View"}
+                            </span>
+                            <ExternalLink className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+
+            {/* RIGHT SIDE: Upload Form */}
+            <div className="lg:col-span-5 space-y-3">
+              <form
+                onSubmit={handleUploadDocument}
+                className="p-4 rounded-xl bg-gray-50 border border-dashed border-gray-300 space-y-3"
+              >
+                <div className="text-xs font-bold text-sentinel-dark">
+                  Upload Invoice, Release Order, or Tear Sheet
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-gray-700 mb-1">
+                    Document Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={docName}
+                    onChange={(e) => setDocName(e.target.value)}
+                    placeholder="e.g. Release Order / Tear Sheet"
+                    className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-gray-700 mb-1">
+                    Document Date *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={docDate}
+                    onChange={(e) => setDocDate(e.target.value)}
+                    className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-gray-700 mb-1">
+                    Select File (PDF / Image) *
+                  </label>
+                  <input
+                    id="cust-s3-doc-input"
+                    type="file"
+                    required
+                    accept=".pdf,.png,.jpg,.jpeg,.webp"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0] || null;
+                      setSelectedFile(file);
+                      if (file && !docName) {
+                        setDocName(file.name.replace(/\.[^/.]+$/, ""));
+                      }
+                    }}
+                    className="block w-full text-xs text-gray-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sentinel-dark file:text-white hover:file:bg-gray-800 cursor-pointer"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={
+                    !selectedFile || !docName.trim() || !docDate || uploadingDoc
+                  }
+                  className="w-full py-2.5 px-4 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                >
+                  {uploadingDoc ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <span>Uploading to AWS S3...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Upload className="h-4 w-4" />
+                      <span>Upload Document</span>
+                    </>
+                  )}
+                </button>
+              </form>
+
+              {docSuccess && (
+                <div className="p-3 rounded-lg bg-green-50 border border-green-300 flex items-center gap-2 text-xs text-green-800">
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  <span>{docSuccess}</span>
+                </div>
+              )}
+
+              {docError && (
+                <div className="p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{docError}</span>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* EDIT S3 DOCUMENT MODAL */}
+        {editingDoc && (
+          <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-60">
+            <div className="bg-white rounded-xl border border-gray-200 shadow-lg max-w-md w-full p-6">
+              <div className="flex items-center justify-between border-b border-gray-200 pb-3 mb-4">
+                <div>
+                  <h3 className="text-base font-bold text-sentinel-dark">
+                    Edit S3 Document
+                  </h3>
+                  <p className="text-[11px] text-gray-500 mt-0.5">
+                    Update metadata or optionally replace the file in AWS S3.
+                  </p>
+                </div>
+                <button
+                  onClick={() => setEditingDoc(null)}
+                  className="text-gray-400 hover:text-gray-600 cursor-pointer"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              {editDocError && (
+                <div className="mb-4 p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{editDocError}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleUpdateDocument} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-medium text-sentinel-dark mb-1">
+                    Document Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editDocForm.document_name}
+                    onChange={(e) =>
+                      setEditDocForm({
+                        ...editDocForm,
+                        document_name: e.target.value,
+                      })
+                    }
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-sentinel-dark mb-1">
+                    Document Date *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={editDocForm.document_date}
+                    onChange={(e) =>
+                      setEditDocForm({
+                        ...editDocForm,
+                        document_date: e.target.value,
+                      })
+                    }
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-sentinel-dark mb-1">
+                    Replace File (Optional)
+                  </label>
+                  <input
+                    type="file"
+                    accept=".pdf,.png,.jpg,.jpeg,.webp"
+                    onChange={(e) => setEditDocFile(e.target.files?.[0] || null)}
+                    className="block w-full text-xs text-gray-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sentinel-dark file:text-white hover:file:bg-gray-800 cursor-pointer"
+                  />
+                  <p className="text-[11px] text-gray-400 mt-1">
+                    Leave empty to keep the current S3 file unchanged.
+                  </p>
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingDoc(null)}
+                    className="px-4 py-2 rounded-lg border border-gray-300 text-xs font-medium text-gray-700 hover:bg-gray-50 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={updatingDoc}
+                    className="px-4 py-2 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                  >
+                    {updatingDoc ? "Updating..." : "Save Changes"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {renderEditBillModal()}
+      </div>
+    );
+  }
+
+  // ==================== 2ND PAGE: CUSTOMER BILLS LIST VIEW ====================
+  if (viewingCustomer) {
+    return (
+      <div className="space-y-6">
+        {/* Breadcrumb Trail */}
+        <nav className="flex items-center gap-1.5 text-xs text-gray-500">
+          <button
+            type="button"
+            onClick={handleBackToCustomers}
+            className="hover:text-sentinel-orange transition cursor-pointer"
+          >
+            Customers
+          </button>
+          <ChevronRight className="h-3.5 w-3.5 text-gray-400" />
+          <span className="font-semibold text-sentinel-dark">
+            {viewingCustomer.customer_name}
+          </span>
+        </nav>
+
+        {/* Top Back Header */}
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
               onClick={handleBackToCustomers}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-xs font-semibold text-sentinel-dark transition cursor-pointer"
             >
@@ -929,6 +1552,7 @@ export default function Customers() {
 
           <div className="flex items-center gap-2 self-start sm:self-auto">
             <button
+              type="button"
               onClick={() => openEditCustomerModal(viewingCustomer)}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-xs font-semibold text-sentinel-dark transition cursor-pointer"
             >
@@ -937,6 +1561,7 @@ export default function Customers() {
             </button>
 
             <button
+              type="button"
               onClick={openCreateBillModal}
               className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold transition cursor-pointer"
             >
@@ -961,9 +1586,16 @@ export default function Customers() {
           </div>
         )}
 
+        {docError && (
+          <div className="p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span>{docError}</span>
+          </div>
+        )}
+
         {loadingCustomerBills ? (
           <div className="bg-white rounded-xl border border-gray-200 p-8 text-center text-xs text-gray-500">
-            Loading customer bills and S3 documents...
+            Loading customer bills...
           </div>
         ) : customerBills.length === 0 ? (
           <div className="bg-white rounded-xl border border-gray-200 p-10 text-center space-y-4">
@@ -995,366 +1627,89 @@ export default function Customers() {
             </div>
           </div>
         ) : (
-          <div className="space-y-6">
-            {/* ==================== LINE-BY-LINE BILLS TABLE ==================== */}
-            <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-gray-200 flex items-center justify-between">
-                <h2 className="text-xs font-bold uppercase tracking-wider text-gray-600">
-                  Customer Bills ({customerBills.length}) — Click a bill to view full details & S3 documents
-                </h2>
-              </div>
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="bg-gray-50 border-b border-gray-200 text-[11px] uppercase text-gray-500">
-                      <th className="py-3 px-4">Bill No.</th>
-                      <th className="py-3 px-4">Bill Date</th>
-                      <th className="py-3 px-4 text-right">Billed</th>
-                      <th className="py-3 px-4 text-right">Received</th>
-                      <th className="py-3 px-4 text-right">Pending</th>
-                      <th className="py-3 px-4">Status</th>
-                      <th className="py-3 px-4">Remarks</th>
-                      <th className="py-3 px-4 text-right">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-200">
-                    {customerBills.map((bill) => {
-                      const billId = getBillId(bill);
-                      const isActive = billId === getBillId(selectedBill);
-                      const pending =
-                        bill.pending !== undefined
-                          ? Number(bill.pending)
-                          : Math.max(
-                              0,
-                              Number(bill.amount || 0) - Number(bill.received || 0)
-                            );
-
-                      return (
-                        <tr
-                          key={billId}
-                          onClick={() => loadDocumentsForBill(bill)}
-                          className={`cursor-pointer transition ${
-                            isActive
-                              ? "bg-orange-50/70 border-l-4 border-l-sentinel-orange"
-                              : "hover:bg-gray-50"
-                          }`}
-                        >
-                          <td className="py-3 px-4 font-mono font-semibold text-sentinel-dark whitespace-nowrap">
-                            {bill.bill_number}
-                          </td>
-                          <td className="py-3 px-4 text-gray-600 whitespace-nowrap">
-                            {bill.bill_date
-                              ? new Date(bill.bill_date).toLocaleDateString("en-IN")
-                              : "—"}
-                          </td>
-                          <td className="py-3 px-4 text-right font-mono whitespace-nowrap">
-                            {formatCurrency(bill.amount)}
-                          </td>
-                          <td className="py-3 px-4 text-right font-mono text-green-700 whitespace-nowrap">
-                            {formatCurrency(bill.received)}
-                          </td>
-                          <td className="py-3 px-4 text-right font-mono font-semibold text-red-700 whitespace-nowrap">
-                            {formatCurrency(pending)}
-                          </td>
-                          <td className="py-3 px-4 whitespace-nowrap">
-                            {getStatusBadge(bill)}
-                          </td>
-                          <td className="py-3 px-4 text-gray-600 max-w-xs truncate">
-                            {bill.remarks || bill.remark || "—"}
-                          </td>
-                          <td className="py-3 px-4 text-right whitespace-nowrap">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                openEditBillModal(bill);
-                              }}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-[11px] font-semibold text-sentinel-dark transition cursor-pointer"
-                            >
-                              <Pencil className="h-3 w-3 text-sentinel-orange" />
-                              <span>Edit</span>
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+          <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-gray-200 flex items-center justify-between">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-gray-600">
+                Customer Bills ({customerBills.length}) — Select a bill to open full details & S3 documents
+              </h2>
             </div>
 
-            {/* ==================== SELECTED BILL FULL DETAILS + SIDE-BY-SIDE S3 DOCUMENTS ==================== */}
-            {selectedBill && (
-              <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6 space-y-5">
-                {/* Bill Full Info Header */}
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-gray-200 pb-4">
-                  <div>
-                    <div className="flex items-center gap-2.5">
-                      <h2 className="text-lg font-bold text-sentinel-dark">
-                        Bill Details • {selectedBill.bill_number}
-                      </h2>
-                      {getStatusBadge(selectedBill)}
-                    </div>
-                    <p className="text-xs text-gray-500 mt-0.5">
-                      Bill ID #{getBillId(selectedBill)} •{" "}
-                      {selectedBill.customer_name || viewingCustomer.customer_name}
-                    </p>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => openEditBillModal(selectedBill)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-xs font-semibold text-sentinel-dark transition cursor-pointer self-start sm:self-auto"
-                  >
-                    <Pencil className="h-3.5 w-3.5 text-sentinel-orange" />
-                    <span>Edit Bill</span>
-                  </button>
-                </div>
-
-                {/* Financial & Metadata Grid */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <div className="p-3.5 rounded-lg bg-gray-50 border border-gray-200">
-                    <div className="flex items-center gap-1.5 text-[11px] text-gray-500">
-                      <IndianRupee className="h-3.5 w-3.5" />
-                      <span>Total Amount</span>
-                    </div>
-                    <div className="mt-1 text-sm font-bold font-mono text-sentinel-dark">
-                      {formatCurrency(selectedBill.amount)}
-                    </div>
-                  </div>
-
-                  <div className="p-3.5 rounded-lg bg-green-50 border border-green-200">
-                    <div className="flex items-center gap-1.5 text-[11px] text-green-700">
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      <span>Received</span>
-                    </div>
-                    <div className="mt-1 text-sm font-bold font-mono text-green-800">
-                      {formatCurrency(selectedBill.received)}
-                    </div>
-                  </div>
-
-                  <div className="p-3.5 rounded-lg bg-red-50 border border-red-200">
-                    <div className="flex items-center gap-1.5 text-[11px] text-red-700">
-                      <AlertCircle className="h-3.5 w-3.5" />
-                      <span>Pending Due</span>
-                    </div>
-                    <div className="mt-1 text-sm font-bold font-mono text-red-800">
-                      {formatCurrency(
-                        selectedBill.pending !== undefined
-                          ? selectedBill.pending
-                          : Math.max(
-                              0,
-                              Number(selectedBill.amount || 0) -
-                                Number(selectedBill.received || 0)
-                            )
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="p-3.5 rounded-lg bg-gray-50 border border-gray-200">
-                    <div className="flex items-center gap-1.5 text-[11px] text-gray-500">
-                      <Calendar className="h-3.5 w-3.5" />
-                      <span>Bill Date</span>
-                    </div>
-                    <div className="mt-1 text-sm font-bold text-sentinel-dark">
-                      {selectedBill.bill_date
-                        ? new Date(selectedBill.bill_date).toLocaleDateString("en-IN")
-                        : "—"}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Remarks Box */}
-                <div className="p-3.5 rounded-lg bg-amber-50/60 border border-amber-200">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-900 mb-1">
-                    <MessageSquare className="h-3.5 w-3.5" />
-                    <span>Remarks / Release Order Note</span>
-                  </div>
-                  <p className="text-xs text-gray-800 whitespace-pre-wrap">
-                    {selectedBill.remarks ||
-                      selectedBill.remark ||
-                      "No remarks recorded for this bill."}
-                  </p>
-                </div>
-
-                {/* Side-by-Side S3 Documents Section: Left = Scrollable Files, Right = Upload Form */}
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-                  {/* LEFT SIDE: Attached Files (fixed-height internal scroll so page never stretches) */}
-                  <div className="lg:col-span-7 p-4 rounded-xl bg-gray-50/70 border border-gray-200 flex flex-col">
-                    <div className="flex items-center justify-between mb-3">
-                      <h4 className="text-xs font-bold uppercase tracking-wider text-gray-600">
-                        Attached Files ({documents.length})
-                      </h4>
-                    </div>
-
-                    {loadingDocs ? (
-                      <div className="py-10 flex items-center justify-center gap-2 text-xs text-gray-500">
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                        <span>Loading S3 documents...</span>
-                      </div>
-                    ) : documents.length === 0 ? (
-                      <div className="py-10 text-center text-xs text-gray-500 border border-dashed border-gray-300 rounded-lg bg-white">
-                        No files uploaded for this bill yet.
-                      </div>
-                    ) : (
-                      <ul className="space-y-2 max-h-85 overflow-y-auto pr-1">
-                        {documents.map((doc) => {
-                          const docId = doc.document_id || doc.id;
-                          return (
-                            <li
-                              key={docId}
-                              className="p-3 rounded-lg border border-gray-200 bg-white flex items-center justify-between gap-3 hover:border-sentinel-orange/50 transition"
-                            >
-                              <div className="flex items-center gap-2.5 min-w-0">
-                                <FileText className="h-4 w-4 text-sentinel-orange shrink-0" />
-                                <div className="min-w-0">
-                                  <div className="text-xs font-semibold text-sentinel-dark truncate">
-                                    {doc.document_name ||
-                                      doc.file_name ||
-                                      doc.original_name ||
-                                      `Document #${docId}`}
-                                  </div>
-                                  <div className="text-[11px] text-gray-400">
-                                    {doc.document_date
-                                      ? new Date(doc.document_date).toLocaleDateString(
-                                          "en-IN"
-                                        )
-                                      : doc.created_at
-                                      ? new Date(doc.created_at).toLocaleDateString(
-                                          "en-IN"
-                                        )
-                                      : "Stored in AWS S3"}
-                                  </div>
-                                </div>
-                              </div>
-
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                <button
-                                  type="button"
-                                  onClick={() => openEditDocModal(doc)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-xs font-medium text-sentinel-dark cursor-pointer"
-                                >
-                                  <Pencil className="h-3 w-3 text-sentinel-orange" />
-                                  <span>Edit</span>
-                                </button>
-
-                                <button
-                                  type="button"
-                                  onClick={() => handleViewDocument(doc)}
-                                  disabled={openingDocId === docId}
-                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sentinel-dark text-white text-xs font-medium hover:bg-gray-800 disabled:opacity-50 cursor-pointer"
-                                >
-                                  <span>
-                                    {openingDocId === docId ? "Opening..." : "View"}
-                                  </span>
-                                  <ExternalLink className="h-3.5 w-3.5" />
-                                </button>
-                              </div>
-                            </li>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-gray-50 border-b border-gray-200 text-[11px] uppercase text-gray-500">
+                    <th className="py-3 px-4">Bill No.</th>
+                    <th className="py-3 px-4">Bill Date</th>
+                    <th className="py-3 px-4 text-right">Billed</th>
+                    <th className="py-3 px-4 text-right">Received</th>
+                    <th className="py-3 px-4 text-right">Pending</th>
+                                        <th className="py-3 px-4">Status</th>
+                    <th className="py-3 px-4">Remarks</th>
+                    <th className="py-3 px-4 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-200">
+                  {customerBills.map((bill) => {
+                    const billId = getBillId(bill);
+                    const pending =
+                      bill.pending !== undefined
+                        ? Number(bill.pending)
+                        : Math.max(
+                            0,
+                            Number(bill.amount || 0) - Number(bill.received || 0)
                           );
-                        })}
-                      </ul>
-                    )}
-                  </div>
 
-                  {/* RIGHT SIDE: Compact Upload Form */}
-                  <div className="lg:col-span-5 space-y-3">
-                    <form
-                      onSubmit={handleUploadDocument}
-                      className="p-4 rounded-xl bg-gray-50 border border-dashed border-gray-300 space-y-3"
-                    >
-                      <div className="text-xs font-bold text-sentinel-dark">
-                        Upload Invoice, Release Order, or Tear Sheet
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] font-medium text-gray-700 mb-1">
-                          Document Name *
-                        </label>
-                        <input
-                          type="text"
-                          required
-                          value={docName}
-                          onChange={(e) => setDocName(e.target.value)}
-                          placeholder="e.g. Release Order / Tear Sheet"
-                          className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] font-medium text-gray-700 mb-1">
-                          Document Date *
-                        </label>
-                        <input
-                          type="date"
-                          required
-                          value={docDate}
-                          onChange={(e) => setDocDate(e.target.value)}
-                          className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] font-medium text-gray-700 mb-1">
-                          Select File (PDF / Image) *
-                        </label>
-                        <input
-                          id="cust-s3-doc-input"
-                          type="file"
-                          required
-                          accept=".pdf,.png,.jpg,.jpeg,.webp"
-                          onChange={(e) => {
-                            const file = e.target.files?.[0] || null;
-                            setSelectedFile(file);
-                            if (file && !docName) {
-                              setDocName(file.name.replace(/\.[^/.]+$/, ""));
-                            }
-                          }}
-                          className="block w-full text-xs text-gray-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sentinel-dark file:text-white hover:file:bg-gray-800 cursor-pointer"
-                        />
-                      </div>
-
-                      <button
-                        type="submit"
-                        disabled={
-                          !selectedFile || !docName.trim() || !docDate || uploadingDoc
-                        }
-                        className="w-full py-2.5 px-4 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                    return (
+                      <tr
+                        key={billId}
+                        onClick={() => loadDocumentsForBill(bill)}
+                        className="cursor-pointer hover:bg-orange-100 transition"
                       >
-                        {uploadingDoc ? (
-                          <>
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                            <span>Uploading to AWS S3...</span>
-                          </>
-                        ) : (
-                          <>
-                            <Upload className="h-4 w-4" />
-                            <span>Upload Document</span>
-                          </>
-                        )}
-                      </button>
-                    </form>
-
-                    {docSuccess && (
-                      <div className="p-3 rounded-lg bg-green-50 border border-green-300 flex items-center gap-2 text-xs text-green-800">
-                        <CheckCircle2 className="h-4 w-4 shrink-0" />
-                        <span>{docSuccess}</span>
-                      </div>
-                    )}
-
-                    {docError && (
-                      <div className="p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
-                        <AlertCircle className="h-4 w-4 shrink-0" />
-                        <span>{docError}</span>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-            )}
+                        <td className="py-3 px-4 font-mono font-semibold text-sentinel-dark whitespace-nowrap">
+                          {bill.bill_number}
+                        </td>
+                        <td className="py-3 px-4 text-gray-600 whitespace-nowrap">
+                          {bill.bill_date
+                            ? new Date(bill.bill_date).toLocaleDateString("en-IN")
+                            : "—"}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono whitespace-nowrap">
+                          {formatCurrency(bill.amount)}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono text-green-700 whitespace-nowrap">
+                          {formatCurrency(bill.received)}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono font-semibold text-red-700 whitespace-nowrap">
+                          {formatCurrency(pending)}
+                        </td>
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          {getStatusBadge(bill)}
+                        </td>
+                        <td className="py-3 px-4 text-gray-600 max-w-xs truncate">
+                          {bill.remarks || bill.remark || "—"}
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openEditBillModal(bill);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-[11px] font-semibold text-sentinel-dark transition cursor-pointer"
+                          >
+                            <Pencil className="h-3 w-3 text-sentinel-orange" />
+                            <span>Edit</span>
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
+
 
         {/* ==================== CREATE BILL (+ OPTIONAL UPLOAD) MODAL ==================== */}
         {showCreateBillModal && (
@@ -1571,260 +1926,7 @@ export default function Customers() {
           </div>
         )}
 
-        {/* ==================== EDIT BILL MODAL ==================== */}
-        {editingBill && (
-          <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-            <div className="bg-white rounded-xl border border-gray-200 shadow-lg max-w-md w-full p-6">
-              <div className="flex items-center justify-between border-b border-gray-200 pb-3 mb-4">
-                <div>
-                  <h3 className="text-base font-bold text-sentinel-dark">
-                    Edit Bill • {editingBill.bill_number}
-                  </h3>
-                  <p className="text-[11px] text-gray-500 mt-0.5">
-                    Pending due and payment status are recalculated automatically.
-                  </p>
-                </div>
-                <button
-                  onClick={() => setEditingBill(null)}
-                  className="text-gray-400 hover:text-gray-600 cursor-pointer"
-                >
-                  <X className="h-5 w-5" />
-                </button>
-              </div>
-
-              {editBillError && (
-                <div className="mb-4 p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
-                  <AlertCircle className="h-4 w-4 shrink-0" />
-                  <span>{editBillError}</span>
-                </div>
-              )}
-
-              <form onSubmit={handleUpdateBill} className="space-y-4">
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-sentinel-dark">
-                      Bill Number *
-                    </label>
-                    <div className="mt-1 relative">
-                      <FileText className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
-                      <input
-                        type="text"
-                        required
-                        value={editBillForm.bill_number}
-                        onChange={(e) =>
-                          setEditBillForm({
-                            ...editBillForm,
-                            bill_number: e.target.value,
-                          })
-                        }
-                        className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-medium text-sentinel-dark">
-                      Bill Date *
-                    </label>
-                    <div className="mt-1 relative">
-                      <Calendar className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
-                      <input
-                        type="date"
-                        required
-                        value={editBillForm.bill_date}
-                        onChange={(e) =>
-                          setEditBillForm({
-                            ...editBillForm,
-                            bill_date: e.target.value,
-                          })
-                        }
-                        className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-sentinel-dark">
-                      Total Amount (₹) *
-                    </label>
-                    <div className="mt-1 relative">
-                      <IndianRupee className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        required
-                        value={editBillForm.amount}
-                        onChange={(e) =>
-                          setEditBillForm({ ...editBillForm, amount: e.target.value })
-                        }
-                        className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-medium text-sentinel-dark">
-                      Amount Received (₹)
-                    </label>
-                    <div className="mt-1 relative">
-                      <IndianRupee className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        value={editBillForm.received}
-                        onChange={(e) =>
-                          setEditBillForm({
-                            ...editBillForm,
-                            received: e.target.value,
-                          })
-                        }
-                        className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-sentinel-dark">
-                    Remarks / Release Order Note
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={editBillForm.remarks}
-                    onChange={(e) =>
-                      setEditBillForm({ ...editBillForm, remarks: e.target.value })
-                    }
-                    placeholder="Optional RO number, edition details, or follow-up notes..."
-                    className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
-                  />
-                </div>
-
-                <div className="flex justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setEditingBill(null)}
-                    className="px-4 py-2 rounded-lg border border-gray-300 text-xs font-medium text-gray-700 hover:bg-gray-50 cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={updatingBill}
-                    className="px-4 py-2 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
-                  >
-                    {updatingBill ? "Updating..." : "Save Changes"}
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
-
-        {/* ==================== EDIT S3 DOCUMENT MODAL ==================== */}
-        {editingDoc && (
-          <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-60">
-            <div className="bg-white rounded-xl border border-gray-200 shadow-lg max-w-md w-full p-6">
-              <div className="flex items-center justify-between border-b border-gray-200 pb-3 mb-4">
-                <div>
-                  <h3 className="text-base font-bold text-sentinel-dark">
-                    Edit S3 Document
-                  </h3>
-                  <p className="text-[11px] text-gray-500 mt-0.5">
-                    Update metadata or optionally replace the file in AWS S3.
-                  </p>
-                </div>
-                <button
-                  onClick={() => setEditingDoc(null)}
-                  className="text-gray-400 hover:text-gray-600 cursor-pointer"
-                >
-                  <X className="h-5 w-5" />
-                </button>
-              </div>
-
-              {editDocError && (
-                <div className="mb-4 p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
-                  <AlertCircle className="h-4 w-4 shrink-0" />
-                  <span>{editDocError}</span>
-                </div>
-              )}
-
-              <form onSubmit={handleUpdateDocument} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-medium text-sentinel-dark mb-1">
-                    Document Name *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={editDocForm.document_name}
-                    onChange={(e) =>
-                      setEditDocForm({
-                        ...editDocForm,
-                        document_name: e.target.value,
-                      })
-                    }
-                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-sentinel-dark mb-1">
-                    Document Date *
-                  </label>
-                  <input
-                    type="date"
-                    required
-                    value={editDocForm.document_date}
-                    onChange={(e) =>
-                      setEditDocForm({
-                        ...editDocForm,
-                        document_date: e.target.value,
-                      })
-                    }
-                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-sentinel-dark mb-1">
-                    Replace File (Optional)
-                  </label>
-                  <input
-                    type="file"
-                    accept=".pdf,.png,.jpg,.jpeg,.webp"
-                    onChange={(e) => setEditDocFile(e.target.files?.[0] || null)}
-                    className="block w-full text-xs text-gray-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sentinel-dark file:text-white hover:file:bg-gray-800 cursor-pointer"
-                  />
-                  <p className="text-[11px] text-gray-400 mt-1">
-                    Leave empty to keep the current S3 file unchanged.
-                  </p>
-                </div>
-
-                <div className="flex justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setEditingDoc(null)}
-                    className="px-4 py-2 rounded-lg border border-gray-300 text-xs font-medium text-gray-700 hover:bg-gray-50 cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={updatingDoc}
-                    className="px-4 py-2 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
-                  >
-                    {updatingDoc ? "Updating..." : "Save Changes"}
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-        )}
-
+        {renderEditBillModal()}
         {renderEditCustomerModal()}
       </div>
     );

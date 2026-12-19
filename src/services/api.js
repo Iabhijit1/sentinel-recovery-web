@@ -27,7 +27,18 @@ api.interceptors.request.use(
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
+    const status = error.response?.status;
+    const requestUrl = error.config?.url || "";
+    const serverMsg = (error.response?.data?.message || "").toLowerCase();
+
+    const isLoginRequest = requestUrl.includes("/auth/login");
+    const isWrongCurrentPassword =
+      requestUrl.includes("/auth/change-password") &&
+      !serverMsg.includes("token") &&
+      !serverMsg.includes("expired") &&
+      !serverMsg.includes("session");
+
+    if (status === 401 && !isLoginRequest && !isWrongCurrentPassword) {
       localStorage.removeItem("sentinel_token");
       localStorage.removeItem("sentinel_user");
       if (window.location.pathname !== "/login") {
@@ -44,12 +55,13 @@ export const authAPI = {
   login: (data) => api.post("/auth/login", data),       // { email, password }
   logout: () => api.post("/auth/logout"),               // Invalidates all active tokens
   getMe: () => api.get("/auth/me"),
+  changePassword: (data) => api.patch("/auth/change-password", data), // { current_password, new_password, confirm_new_password }
 };
 
 // ==================== 2. CUSTOMER APIs ====================
 export const customerAPI = {
-  create: (data) => api.post("/customers/create", data),        // { customer_name, contact_person_name, email, phone_number }
-  search: (params) => api.get("/customers/search", { params }), // { q, status, page, limit }
+  create: (data) => api.post("/customers/create", data),            // { customer_name, contact_person_name, email, phone_number }
+  search: (params) => api.get("/customers/search", { params }),     // { q, status, page, limit }
   update: (id, data) => api.patch(`/customers/update/${id}`, data), // { customer_name?, contact_person_name?, email?, phone_number? }
 };
 
