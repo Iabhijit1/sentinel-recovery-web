@@ -25,8 +25,16 @@ import {
   Plus,
   Landmark,
   Hash,
+  MapPin,
+  Paperclip,
 } from "lucide-react";
-import { customerAPI, billAPI, documentAPI, paymentAPI } from "../services/api";
+import {
+  customerAPI,
+  billAPI,
+  documentAPI,
+  paymentAPI,
+  visitAPI,
+} from "../services/api";
 
 const PAYMENT_MODES = [
   "NEFT",
@@ -72,6 +80,7 @@ export default function Customers() {
   const [viewingCustomer, setViewingCustomer] = useState(null);
   const [customerBills, setCustomerBills] = useState([]);
   const [selectedBill, setSelectedBill] = useState(null);
+  const [activeBillTab, setActiveBillTab] = useState("payments");
   const [loadingCustomerBills, setLoadingCustomerBills] = useState(false);
   const [detailSuccessMsg, setDetailSuccessMsg] = useState("");
 
@@ -120,6 +129,22 @@ export default function Customers() {
   });
   const [savingPayment, setSavingPayment] = useState(false);
   const [paymentModalError, setPaymentModalError] = useState("");
+
+  // Bill Visits & Add/Edit Visit Modal State
+  const [visits, setVisits] = useState([]);
+  const [loadingVisits, setLoadingVisits] = useState(false);
+  const [visitError, setVisitError] = useState("");
+  const [visitSuccess, setVisitSuccess] = useState("");
+
+  const [showVisitModal, setShowVisitModal] = useState(false);
+  const [editingVisit, setEditingVisit] = useState(null);
+  const [visitForm, setVisitForm] = useState({
+    visitor_person_name: "",
+    visit_date: new Date().toISOString().split("T")[0],
+    remarks: "",
+  });
+  const [savingVisit, setSavingVisit] = useState(false);
+  const [visitModalError, setVisitModalError] = useState("");
 
   // S3 Document State
   const [documents, setDocuments] = useState([]);
@@ -192,7 +217,11 @@ export default function Customers() {
       const params = { page, limit: 20 };
       if (q.trim()) params.q = q.trim();
       const res = await customerAPI.search(params);
-      setCustomers(res.data.customers || []);
+      const sortedCustomers = [...(res.data.customers || [])].sort(
+  (a, b) => Number(a.id) - Number(b.id)
+);
+setCustomers(sortedCustomers);
+
       setPagination(res.data.pagination || { total: 0, page: 1, totalPages: 1 });
     } catch (err) {
       console.error("Failed to fetch customers:", err);
@@ -337,7 +366,7 @@ export default function Customers() {
     }
   };
 
-  // ==================== VIEW CUSTOMER, BILLS, PAYMENTS & S3 DOCUMENTS ====================
+  // ==================== VIEW CUSTOMER, BILLS, PAYMENTS, VISITS & S3 DOCUMENTS ====================
   const loadPaymentsForBill = async (billId) => {
     setPayments([]);
     setPaymentError("");
@@ -368,9 +397,31 @@ export default function Customers() {
     }
   };
 
-  const openBillDetails = async (bill, forceRefreshDocs = false) => {
+  const loadVisitsForBill = async (billId) => {
+    setVisits([]);
+    setVisitError("");
+    setLoadingVisits(true);
+
+    try {
+      const res = await visitAPI.listByBill(billId);
+      setVisits(res.data.visits || res.data.data || []);
+    } catch (err) {
+      setVisitError(
+        err.response?.data?.message || "Failed to load visit records."
+      );
+    } finally {
+      setLoadingVisits(false);
+    }
+  };
+
+  const openBillDetails = async (
+    bill,
+    forceRefreshDocs = false,
+    initialTab = "payments"
+  ) => {
     const billId = getBillId(bill);
     setSelectedBill(bill);
+    setActiveBillTab(initialTab);
     setSelectedFile(null);
     setDocName("");
     setDocDate(new Date().toISOString().split("T")[0]);
@@ -378,10 +429,13 @@ export default function Customers() {
     setDocSuccess("");
     setPaymentError("");
     setPaymentSuccess("");
+    setVisitError("");
+    setVisitSuccess("");
     setDetailSuccessMsg("");
     scrollToTop();
 
     const paymentsPromise = loadPaymentsForBill(billId);
+    const visitsPromise = loadVisitsForBill(billId);
 
     const docsPromise = (async () => {
       if (!forceRefreshDocs && Array.isArray(bill.documents)) {
@@ -405,19 +459,23 @@ export default function Customers() {
       }
     })();
 
-    await Promise.all([paymentsPromise, docsPromise]);
+    await Promise.all([paymentsPromise, visitsPromise, docsPromise]);
   };
 
   const handleViewCustomer = async (customer) => {
     setViewingCustomer(customer);
     setCustomerBills([]);
     setSelectedBill(null);
+    setActiveBillTab("payments");
     setDocuments([]);
     setPayments([]);
+    setVisits([]);
     setDocError("");
     setDocSuccess("");
     setPaymentError("");
     setPaymentSuccess("");
+    setVisitError("");
+    setVisitSuccess("");
     setDetailSuccessMsg("");
     setLoadingCustomerBills(true);
     scrollToTop();
@@ -437,18 +495,24 @@ export default function Customers() {
 
   const handleBackToBills = () => {
     setSelectedBill(null);
+    setActiveBillTab("payments");
     setDocuments([]);
     setPayments([]);
+    setVisits([]);
     setSelectedFile(null);
     setDocName("");
     setDocError("");
     setDocSuccess("");
     setPaymentError("");
     setPaymentSuccess("");
+    setVisitError("");
+    setVisitSuccess("");
     setDetailSuccessMsg("");
     setEditingDoc(null);
     setShowPaymentModal(false);
     setEditingPayment(null);
+    setShowVisitModal(false);
+    setEditingVisit(null);
     scrollToTop();
   };
 
@@ -456,18 +520,24 @@ export default function Customers() {
     setViewingCustomer(null);
     setCustomerBills([]);
     setSelectedBill(null);
+    setActiveBillTab("payments");
     setDocuments([]);
     setPayments([]);
+    setVisits([]);
     setDocError("");
     setDocSuccess("");
     setPaymentError("");
     setPaymentSuccess("");
+    setVisitError("");
+    setVisitSuccess("");
     setDetailSuccessMsg("");
     setShowCreateBillModal(false);
     setEditingBill(null);
     setEditingDoc(null);
     setShowPaymentModal(false);
     setEditingPayment(null);
+    setShowVisitModal(false);
+    setEditingVisit(null);
     scrollToTop();
   };
 
@@ -551,21 +621,22 @@ export default function Customers() {
         } catch (uploadErr) {
           uploadWarning =
             uploadErr.response?.data?.message ||
-            "Bill was created, but the document upload failed. You can retry on the right.";
+            "Bill was created, but the document upload failed. You can retry under Documents.";
         }
       }
 
       setShowCreateBillModal(false);
 
       if (matchedBill) {
-        await openBillDetails(matchedBill, true);
+        const targetTab = uploadedFirstDoc || uploadWarning ? "documents" : "payments";
+        await openBillDetails(matchedBill, true, targetTab);
         if (uploadWarning) {
           setDocError(uploadWarning);
+        } else if (uploadedFirstDoc) {
+          setDocSuccess("Bill created and document uploaded to AWS S3!");
         } else {
-          setDocSuccess(
-            uploadedFirstDoc
-              ? "Bill created and document uploaded to AWS S3!"
-              : "Bill created! You can now record payments or upload S3 documents."
+          setDetailSuccessMsg(
+            "Bill created! You can now record payments, log visits, or upload S3 documents."
           );
         }
       }
@@ -812,14 +883,14 @@ export default function Customers() {
         );
       }
 
+      const wasEdit = Boolean(editingPayment);
       setShowPaymentModal(false);
       setEditingPayment(null);
+      setActiveBillTab("payments");
       await loadPaymentsForBill(billId);
       setPaymentSuccess(
         res.data?.message ||
-          (editingPayment
-            ? "Payment updated successfully!"
-            : "Payment added successfully!")
+          (wasEdit ? "Payment updated successfully!" : "Payment added successfully!")
       );
     } catch (err) {
       setPaymentModalError(
@@ -828,6 +899,119 @@ export default function Customers() {
       );
     } finally {
       setSavingPayment(false);
+    }
+  };
+
+  // ==================== BILL VISIT ADD / EDIT HANDLERS ====================
+  const openAddVisitModal = () => {
+    setVisitModalError("");
+    setEditingVisit(null);
+    setVisitForm({
+      visitor_person_name: "",
+      visit_date: new Date().toISOString().split("T")[0],
+      remarks: "",
+    });
+    setShowVisitModal(true);
+  };
+
+  const openEditVisitModal = (visit) => {
+    setVisitModalError("");
+    setEditingVisit(visit);
+    setVisitForm({
+      visitor_person_name: visit.visitor_person_name || "",
+      visit_date: toDateInputValue(visit.visit_date),
+      remarks: visit.remarks || "",
+    });
+    setShowVisitModal(true);
+  };
+
+  const closeVisitModal = () => {
+    if (savingVisit) return;
+    setShowVisitModal(false);
+    setEditingVisit(null);
+    setVisitModalError("");
+  };
+
+  const handleSaveVisit = async (e) => {
+    e.preventDefault();
+    if (!selectedBill) return;
+
+    setVisitModalError("");
+    setVisitError("");
+    setVisitSuccess("");
+
+    const billId = getBillId(selectedBill);
+    const trimmedName = visitForm.visitor_person_name.trim();
+    const trimmedRemarks = visitForm.remarks.trim();
+
+    if (!trimmedName) {
+      setVisitModalError("Visitor Name is required.");
+      return;
+    }
+
+    if (!visitForm.visit_date) {
+      setVisitModalError("Visit Date is required.");
+      return;
+    }
+
+    setSavingVisit(true);
+
+    try {
+      let res;
+      if (editingVisit) {
+        const payload = {};
+        const originalName = (editingVisit.visitor_person_name || "").trim();
+        const originalDate = toDateInputValue(editingVisit.visit_date);
+        const originalRemarks = (editingVisit.remarks || "").trim();
+
+        if (trimmedName !== originalName) {
+          payload.visitor_person_name = trimmedName;
+        }
+        if (visitForm.visit_date !== originalDate) {
+          payload.visit_date = visitForm.visit_date;
+        }
+        if (trimmedRemarks !== originalRemarks) {
+          payload.remarks = trimmedRemarks || null;
+        }
+
+        if (Object.keys(payload).length === 0) {
+          setVisitModalError(
+            "No changes detected. Modify at least one field to save."
+          );
+          setSavingVisit(false);
+          return;
+        }
+
+        res = await visitAPI.update(editingVisit.id, payload);
+      } else {
+        const payload = {
+          visitor_person_name: trimmedName,
+          visit_date: visitForm.visit_date,
+        };
+        if (trimmedRemarks) {
+          payload.remarks = trimmedRemarks;
+        }
+        res = await visitAPI.create(billId, payload);
+      }
+
+      const wasEdit = Boolean(editingVisit);
+      setShowVisitModal(false);
+      setEditingVisit(null);
+      setActiveBillTab("visits");
+      await loadVisitsForBill(billId);
+      setVisitSuccess(
+        res.data?.message ||
+          (wasEdit
+            ? "Visit record updated successfully!"
+            : "Visit record created successfully!")
+      );
+    } catch (err) {
+      setVisitModalError(
+        err.response?.data?.message ||
+          "Unable to save visit record. Please verify all fields."
+      );
+    } finally {
+      setSavingVisit(false);
     }
   };
 
@@ -1168,7 +1352,7 @@ export default function Customers() {
                 Edit Bill • {editingBill.bill_number}
               </h3>
               <p className="text-[11px] text-gray-500 mt-0.5">
-                Payments received are managed separately in Payment History.
+                Payments received are managed separately under the Payments tab.
               </p>
             </div>
             <button
@@ -1294,12 +1478,33 @@ export default function Customers() {
     );
   };
 
-  // ==================== 3RD PAGE: DEDICATED BILL DETAILS, PAYMENTS & S3 DOCUMENTS VIEW ====================
+  // ==================== 3RD PAGE: DEDICATED BILL DETAILS WITH TABS (PAYMENTS | VISITS | DOCUMENTS) ====================
   if (viewingCustomer && selectedBill) {
     const remainingPending = getBillPending(selectedBill);
     const maxEditableAmount = editingPayment
       ? round2(remainingPending + Number(editingPayment.amount || 0))
       : remainingPending;
+
+    const billTabs = [
+      {
+        id: "payments",
+        label: "Payments",
+        count: payments.length,
+        icon: CreditCard,
+      },
+      {
+        id: "visits",
+        label: "Visits",
+        count: visits.length,
+        icon: MapPin,
+      },
+      {
+        id: "documents",
+        label: "Documents",
+        count: documents.length,
+        icon: Paperclip,
+      },
+    ];
 
     return (
       <div className="space-y-6">
@@ -1351,7 +1556,7 @@ export default function Customers() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 self-start sm:self-auto">
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
             <button
               type="button"
               onClick={() => openEditBillModal(selectedBill)}
@@ -1359,6 +1564,15 @@ export default function Customers() {
             >
               <Pencil className="h-3.5 w-3.5 text-sentinel-orange" />
               <span>Edit Bill</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={openAddVisitModal}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-xs font-semibold text-sentinel-dark transition cursor-pointer"
+            >
+              <MapPin className="h-3.5 w-3.5 text-sentinel-orange" />
+              <span>Log Visit</span>
             </button>
 
             <button
@@ -1388,7 +1602,7 @@ export default function Customers() {
           </div>
         )}
 
-        {/* Main Bill Summary Card */}
+        {/* Main Bill Summary Card (Pinned Above Tabs) */}
         <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6 space-y-5">
           {/* Financial & Metadata Grid */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -1449,300 +1663,452 @@ export default function Customers() {
           </div>
         </div>
 
-        {/* ==================== PAYMENT HISTORY CARD ==================== */}
+        {/* ==================== TABBED WORKSPACE (PAYMENTS | VISITS | DOCUMENTS) ==================== */}
         <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
-          <div className="px-6 py-4 border-b border-gray-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <CreditCard className="h-4 w-4 text-sentinel-orange" />
-              <h2 className="text-xs font-bold uppercase tracking-wider text-gray-700">
-                Payment History ({payments.length})
-              </h2>
-            </div>
-
-            <button
-              type="button"
-              onClick={openAddPaymentModal}
-              disabled={remainingPending <= 0}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer self-start sm:self-auto"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>{remainingPending <= 0 ? "Bill Fully Paid" : "Record Payment"}</span>
-            </button>
+          {/* Tab Header Bar */}
+          <div className="px-4 sm:px-6 border-b border-gray-200 bg-gray-50/60 flex items-center gap-1 sm:gap-2 overflow-x-auto">
+            {billTabs.map(({ id, label, count, icon: Icon }) => {
+              const isActive = activeBillTab === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setActiveBillTab(id)}
+                  className={`inline-flex items-center gap-2 px-3.5 py-3.5 text-xs font-semibold border-b-2 whitespace-nowrap transition cursor-pointer ${
+                    isActive
+                      ? "border-sentinel-orange text-sentinel-dark bg-white"
+                      : "border-transparent text-gray-500 hover:text-sentinel-dark hover:bg-gray-100/70"
+                  }`}
+                >
+                  <Icon
+                    className={`h-4 w-4 ${
+                      isActive ? "text-sentinel-orange" : "text-gray-400"
+                    }`}
+                  />
+                  <span>{label}</span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      isActive
+                        ? "bg-orange-100 text-sentinel-orange"
+                        : "bg-gray-200/80 text-gray-600"
+                    }`}
+                  >
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
           </div>
 
-          {paymentSuccess && (
-            <div className="mx-6 mt-4 p-3 rounded-lg bg-green-50 border border-green-300 flex items-center justify-between text-xs text-green-800">
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="h-4 w-4 shrink-0" />
-                <span>{paymentSuccess}</span>
-              </div>
-              <button
-                onClick={() => setPaymentSuccess("")}
-                className="cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-          )}
-
-          {paymentError && (
-            <div className="mx-6 mt-4 p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              <span>{paymentError}</span>
-            </div>
-          )}
-
-          <div className="p-6 pt-4">
-            {loadingPayments ? (
-              <div className="py-8 flex items-center justify-center gap-2 text-xs text-gray-500">
-                <Loader2 className="h-4 w-4 animate-spin" />
-                <span>Loading payment records...</span>
-              </div>
-            ) : payments.length === 0 ? (
-              <div className="py-8 text-center text-xs text-gray-500 border border-dashed border-gray-300 rounded-lg bg-gray-50/50">
-                No payments recorded for this bill yet.
-              </div>
-            ) : (
-              <div className="overflow-x-auto border border-gray-200 rounded-lg">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="bg-gray-50 border-b border-gray-200 text-[11px] uppercase text-gray-500">
-                      <th className="py-2.5 px-3.5">Payment Date</th>
-                      <th className="py-2.5 px-3.5 text-right">Amount</th>
-                      <th className="py-2.5 px-3.5">Mode</th>
-                      <th className="py-2.5 px-3.5">Bank</th>
-                      <th className="py-2.5 px-3.5">Reference / UTR ID</th>
-                      <th className="py-2.5 px-3.5">Remarks</th>
-                      <th className="py-2.5 px-3.5 text-right">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-200">
-                    {payments.map((payment) => (
-                      <tr key={payment.id} className="hover:bg-gray-50">
-                        <td className="py-2.5 px-3.5 whitespace-nowrap text-gray-700">
-                          {payment.payment_date
-                            ? new Date(payment.payment_date).toLocaleDateString(
-                                "en-IN"
-                              )
-                            : "—"}
-                        </td>
-                        <td className="py-2.5 px-3.5 text-right font-mono font-semibold text-green-700 whitespace-nowrap">
-                          {formatCurrency(payment.amount)}
-                        </td>
-                        <td className="py-2.5 px-3.5 whitespace-nowrap">
-                          {payment.payment_mode ? (
-                            <span className="px-2 py-0.5 rounded-full bg-gray-100 text-sentinel-dark text-[11px] font-medium">
-                              {payment.payment_mode}
-                            </span>
-                          ) : (
-                            "—"
-                          )}
-                        </td>
-                        <td className="py-2.5 px-3.5 text-gray-600">
-                          {payment.bank_name || "—"}
-                        </td>
-                        <td className="py-2.5 px-3.5 font-mono text-gray-700 whitespace-nowrap">
-                          {payment.payment_reference_id || "—"}
-                        </td>
-                        <td
-                          className="py-2.5 px-3.5 text-gray-600 max-w-xs truncate"
-                          title={payment.remarks || ""}
-                        >
-                          {payment.remarks || "—"}
-                        </td>
-                        <td className="py-2.5 px-3.5 text-right whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={() => openEditPaymentModal(payment)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-[11px] font-semibold text-sentinel-dark transition cursor-pointer"
-                          >
-                            <Pencil className="h-3 w-3 text-sentinel-orange" />
-                            <span>Edit</span>
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* ==================== S3 DOCUMENTS SECTION ==================== */}
-        <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-            {/* LEFT SIDE: Attached Files */}
-            <div className="lg:col-span-7 p-4 rounded-xl bg-gray-50/70 border border-gray-200 flex flex-col">
-              <div className="flex items-center justify-between mb-3">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-gray-600">
-                  Attached Files ({documents.length})
-                </h4>
-              </div>
-
-              {loadingDocs ? (
-                <div className="py-10 flex items-center justify-center gap-2 text-xs text-gray-500">
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>Loading S3 documents...</span>
-                </div>
-              ) : documents.length === 0 ? (
-                <div className="py-10 text-center text-xs text-gray-500 border border-dashed border-gray-300 rounded-lg bg-white">
-                  No files uploaded for this bill yet.
-                </div>
-              ) : (
-                <ul className="space-y-2 max-h-96 overflow-y-auto pr-1">
-                  {documents.map((doc) => {
-                    const docId = doc.document_id || doc.id;
-                    return (
-                      <li
-                        key={docId}
-                        className="p-3 rounded-lg border border-gray-200 bg-white flex items-center justify-between gap-3 hover:border-sentinel-orange/50 transition"
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <FileText className="h-4 w-4 text-sentinel-orange shrink-0" />
-                          <div className="min-w-0">
-                            <div className="text-xs font-semibold text-sentinel-dark truncate">
-                              {doc.document_name ||
-                                doc.file_name ||
-                                doc.original_name ||
-                                `Document #${docId}`}
-                            </div>
-                            <div className="text-[11px] text-gray-400">
-                              {doc.document_date
-                                ? new Date(doc.document_date).toLocaleDateString(
-                                    "en-IN"
-                                  )
-                                : doc.created_at
-                                ? new Date(doc.created_at).toLocaleDateString(
-                                    "en-IN"
-                                  )
-                                : "Stored in AWS S3"}
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => openEditDocModal(doc)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-xs font-medium text-sentinel-dark cursor-pointer"
-                          >
-                            <Pencil className="h-3 w-3 text-sentinel-orange" />
-                            <span>Edit</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => handleViewDocument(doc)}
-                            disabled={openingDocId === docId}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sentinel-dark text-white text-xs font-medium hover:bg-gray-800 disabled:opacity-50 cursor-pointer"
-                          >
-                            <span>
-                              {openingDocId === docId ? "Opening..." : "View"}
-                            </span>
-                            <ExternalLink className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </div>
-
-            {/* RIGHT SIDE: Upload Form */}
-            <div className="lg:col-span-5 space-y-3">
-              <form
-                onSubmit={handleUploadDocument}
-                className="p-4 rounded-xl bg-gray-50 border border-dashed border-gray-300 space-y-3"
-              >
-                <div className="text-xs font-bold text-sentinel-dark">
-                  Upload Invoice, Release Order, or Tear Sheet
-                </div>
-
+          {/* TAB 1: PAYMENTS */}
+          {activeBillTab === "payments" && (
+            <div className="p-6 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                 <div>
-                  <label className="block text-[11px] font-medium text-gray-700 mb-1">
-                    Document Name *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={docName}
-                    onChange={(e) => setDocName(e.target.value)}
-                    placeholder="e.g. Release Order / Tear Sheet"
-                    className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-medium text-gray-700 mb-1">
-                    Document Date *
-                  </label>
-                  <input
-                    type="date"
-                    required
-                    value={docDate}
-                    onChange={(e) => setDocDate(e.target.value)}
-                    className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-medium text-gray-700 mb-1">
-                    Select File (PDF / Image) *
-                  </label>
-                  <input
-                    id="cust-s3-doc-input"
-                    type="file"
-                    required
-                    accept=".pdf,.png,.jpg,.jpeg,.webp"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0] || null;
-                      setSelectedFile(file);
-                      if (file && !docName) {
-                        setDocName(file.name.replace(/\.[^/.]+$/, ""));
-                      }
-                    }}
-                    className="block w-full text-xs text-gray-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sentinel-dark file:text-white hover:file:bg-gray-800 cursor-pointer"
-                  />
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-gray-700">
+                    Payment History ({payments.length})
+                  </h2>
+                  <p className="text-[11px] text-gray-500 mt-0.5">
+                    Every recorded installment automatically recalculates bill received,
+                    pending due, and payment status.
+                  </p>
                 </div>
 
                 <button
-                  type="submit"
-                  disabled={
-                    !selectedFile || !docName.trim() || !docDate || uploadingDoc
-                  }
-                  className="w-full py-2.5 px-4 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                  type="button"
+                  onClick={openAddPaymentModal}
+                  disabled={remainingPending <= 0}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer self-start sm:self-auto"
                 >
-                  {uploadingDoc ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                      <span>Uploading to AWS S3...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Upload className="h-4 w-4" />
-                      <span>Upload Document</span>
-                    </>
-                  )}
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>
+                    {remainingPending <= 0 ? "Bill Fully Paid" : "Record Payment"}
+                  </span>
                 </button>
-              </form>
+              </div>
 
-              {docSuccess && (
-                <div className="p-3 rounded-lg bg-green-50 border border-green-300 flex items-center gap-2 text-xs text-green-800">
-                  <CheckCircle2 className="h-4 w-4 shrink-0" />
-                  <span>{docSuccess}</span>
+              {paymentSuccess && (
+                <div className="p-3 rounded-lg bg-green-50 border border-green-300 flex items-center justify-between text-xs text-green-800">
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                    <span>{paymentSuccess}</span>
+                  </div>
+                  <button
+                    onClick={() => setPaymentSuccess("")}
+                    className="cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
                 </div>
               )}
 
-              {docError && (
+              {paymentError && (
                 <div className="p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
                   <AlertCircle className="h-4 w-4 shrink-0" />
-                  <span>{docError}</span>
+                  <span>{paymentError}</span>
+                </div>
+              )}
+
+              {loadingPayments ? (
+                <div className="py-10 flex items-center justify-center gap-2 text-xs text-gray-500">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>Loading payment records...</span>
+                </div>
+              ) : payments.length === 0 ? (
+                <div className="py-10 text-center text-xs text-gray-500 border border-dashed border-gray-300 rounded-lg bg-gray-50/50">
+                  No payments recorded for this bill yet.
+                </div>
+              ) : (
+                <div className="overflow-x-auto border border-gray-200 rounded-lg">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-gray-50 border-b border-gray-200 text-[11px] uppercase text-gray-500">
+                        <th className="py-2.5 px-3.5">Payment Date</th>
+                        <th className="py-2.5 px-3.5 text-right">Amount</th>
+                        <th className="py-2.5 px-3.5">Mode</th>
+                        <th className="py-2.5 px-3.5">Bank</th>
+                        <th className="py-2.5 px-3.5">Reference / UTR ID</th>
+                        <th className="py-2.5 px-3.5">Remarks</th>
+                        <th className="py-2.5 px-3.5 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-200">
+                      {payments.map((payment) => (
+                        <tr key={payment.id} className="hover:bg-gray-50">
+                          <td className="py-2.5 px-3.5 whitespace-nowrap text-gray-700">
+                            {payment.payment_date
+                              ? new Date(payment.payment_date).toLocaleDateString(
+                                  "en-IN"
+                                )
+                              : "—"}
+                          </td>
+                          <td className="py-2.5 px-3.5 text-right font-mono font-semibold text-green-700 whitespace-nowrap">
+                            {formatCurrency(payment.amount)}
+                          </td>
+                          <td className="py-2.5 px-3.5 whitespace-nowrap">
+                            {payment.payment_mode ? (
+                              <span className="px-2 py-0.5 rounded-full bg-gray-100 text-sentinel-dark text-[11px] font-medium">
+                                {payment.payment_mode}
+                              </span>
+                            ) : (
+                              "—"
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3.5 text-gray-600">
+                            {payment.bank_name || "—"}
+                          </td>
+                          <td className="py-2.5 px-3.5 font-mono text-gray-700 whitespace-nowrap">
+                            {payment.payment_reference_id || "—"}
+                          </td>
+                          <td
+                            className="py-2.5 px-3.5 text-gray-600 max-w-xs truncate"
+                            title={payment.remarks || ""}
+                          >
+                            {payment.remarks || "—"}
+                          </td>
+                          <td className="py-2.5 px-3.5 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => openEditPaymentModal(payment)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-[11px] font-semibold text-sentinel-dark transition cursor-pointer"
+                            >
+                              <Pencil className="h-3 w-3 text-sentinel-orange" />
+                              <span>Edit</span>
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
               )}
             </div>
-          </div>
+          )}
+
+          {/* TAB 2: VISITS */}
+          {activeBillTab === "visits" && (
+            <div className="p-6 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div>
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-gray-700">
+                    Follow-up Visit Log ({visits.length})
+                  </h2>
+                  <p className="text-[11px] text-gray-500 mt-0.5">
+                    Track office or client visits made for bill follow-up and recovery.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={openAddVisitModal}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold transition cursor-pointer self-start sm:self-auto"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Log Visit</span>
+                </button>
+              </div>
+
+              {visitSuccess && (
+                <div className="p-3 rounded-lg bg-green-50 border border-green-300 flex items-center justify-between text-xs text-green-800">
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                    <span>{visitSuccess}</span>
+                  </div>
+                  <button
+                    onClick={() => setVisitSuccess("")}
+                    className="cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              )}
+
+              {visitError && (
+                <div className="p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{visitError}</span>
+                </div>
+              )}
+
+              {loadingVisits ? (
+                <div className="py-10 flex items-center justify-center gap-2 text-xs text-gray-500">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>Loading visit records...</span>
+                </div>
+              ) : visits.length === 0 ? (
+                <div className="py-10 text-center text-xs text-gray-500 border border-dashed border-gray-300 rounded-lg bg-gray-50/50">
+                  No visits logged for this bill yet. Click <strong>Log Visit</strong>{" "}
+                  to record a follow-up visit.
+                </div>
+              ) : (
+                <div className="overflow-x-auto border border-gray-200 rounded-lg">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-gray-50 border-b border-gray-200 text-[11px] uppercase text-gray-500">
+                        <th className="py-2.5 px-3.5">Visit Date</th>
+                        <th className="py-2.5 px-3.5">Visitor Name</th>
+                        <th className="py-2.5 px-3.5">Remarks</th>
+                        <th className="py-2.5 px-3.5">Last Updated</th>
+                        <th className="py-2.5 px-3.5 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-200">
+                      {visits.map((visit) => (
+                        <tr key={visit.id} className="hover:bg-gray-50">
+                          <td className="py-2.5 px-3.5 whitespace-nowrap font-medium text-sentinel-dark">
+                            {visit.visit_date
+                              ? new Date(visit.visit_date).toLocaleDateString("en-IN")
+                              : "—"}
+                          </td>
+                          <td className="py-2.5 px-3.5 font-semibold text-sentinel-dark whitespace-nowrap">
+                            {visit.visitor_person_name}
+                          </td>
+                          <td className="py-2.5 px-3.5 text-gray-600 max-w-md whitespace-pre-wrap">
+                            {visit.remarks || "—"}
+                          </td>
+                          <td className="py-2.5 px-3.5 text-[11px] text-gray-400 whitespace-nowrap">
+                            {visit.updated_at
+                              ? new Date(visit.updated_at).toLocaleString("en-IN")
+                              : visit.created_at
+                              ? new Date(visit.created_at).toLocaleString("en-IN")
+                              : "—"}
+                          </td>
+                          <td className="py-2.5 px-3.5 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => openEditVisitModal(visit)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-[11px] font-semibold text-sentinel-dark transition cursor-pointer"
+                            >
+                              <Pencil className="h-3 w-3 text-sentinel-orange" />
+                              <span>Edit</span>
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 3: S3 DOCUMENTS */}
+          {activeBillTab === "documents" && (
+            <div className="p-6">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                {/* LEFT SIDE: Attached Files */}
+                <div className="lg:col-span-7 p-4 rounded-xl bg-gray-50/70 border border-gray-200 flex flex-col">
+                  <div className="flex items-center justify-between mb-3">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-gray-600">
+                      Attached Files ({documents.length})
+                    </h4>
+                  </div>
+
+                  {loadingDocs ? (
+                    <div className="py-10 flex items-center justify-center gap-2 text-xs text-gray-500">
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <span>Loading S3 documents...</span>
+                    </div>
+                  ) : documents.length === 0 ? (
+                    <div className="py-10 text-center text-xs text-gray-500 border border-dashed border-gray-300 rounded-lg bg-white">
+                      No files uploaded for this bill yet.
+                    </div>
+                  ) : (
+                    <ul className="space-y-2 max-h-96 overflow-y-auto pr-1">
+                      {documents.map((doc) => {
+                        const docId = doc.document_id || doc.id;
+                        return (
+                          <li
+                            key={docId}
+                            className="p-3 rounded-lg border border-gray-200 bg-white flex items-center justify-between gap-3 hover:border-sentinel-orange/50 transition"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <FileText className="h-4 w-4 text-sentinel-orange shrink-0" />
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold text-sentinel-dark truncate">
+                                  {doc.document_name ||
+                                    doc.file_name ||
+                                    doc.original_name ||
+                                    `Document #${docId}`}
+                                </div>
+                                <div className="text-[11px] text-gray-400">
+                                  {doc.document_date
+                                    ? new Date(doc.document_date).toLocaleDateString(
+                                        "en-IN"
+                                      )
+                                    : doc.created_at
+                                    ? new Date(doc.created_at).toLocaleDateString(
+                                        "en-IN"
+                                      )
+                                    : "Stored in AWS S3"}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => openEditDocModal(doc)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-xs font-medium text-sentinel-dark cursor-pointer"
+                              >
+                                <Pencil className="h-3 w-3 text-sentinel-orange" />
+                                <span>Edit</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => handleViewDocument(doc)}
+                                disabled={openingDocId === docId}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sentinel-dark text-white text-xs font-medium hover:bg-gray-800 disabled:opacity-50 cursor-pointer"
+                              >
+                                <span>
+                                  {openingDocId === docId ? "Opening..." : "View"}
+                                </span>
+                                <ExternalLink className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+
+                {/* RIGHT SIDE: Upload Form */}
+                <div className="lg:col-span-5 space-y-3">
+                  <form
+                    onSubmit={handleUploadDocument}
+                    className="p-4 rounded-xl bg-gray-50 border border-dashed border-gray-300 space-y-3"
+                  >
+                    <div className="text-xs font-bold text-sentinel-dark">
+                      Upload Invoice, Release Order, or Tear Sheet
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-medium text-gray-700 mb-1">
+                        Document Name *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={docName}
+                        onChange={(e) => setDocName(e.target.value)}
+                        placeholder="e.g. Release Order / Tear Sheet"
+                        className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-medium text-gray-700 mb-1">
+                        Document Date *
+                      </label>
+                      <input
+                        type="date"
+                        required
+                        value={docDate}
+                        onChange={(e) => setDocDate(e.target.value)}
+                        className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-medium text-gray-700 mb-1">
+                        Select File (PDF / Image) *
+                      </label>
+                      <input
+                        id="cust-s3-doc-input"
+                        type="file"
+                        required
+                        accept=".pdf,.png,.jpg,.jpeg,.webp"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0] || null;
+                          setSelectedFile(file);
+                          if (file && !docName) {
+                            setDocName(file.name.replace(/\.[^/.]+$/, ""));
+                          }
+                        }}
+                        className="block w-full text-xs text-gray-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sentinel-dark file:text-white hover:file:bg-gray-800 cursor-pointer"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={
+                        !selectedFile || !docName.trim() || !docDate || uploadingDoc
+                      }
+                      className="w-full py-2.5 px-4 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                    >
+                      {uploadingDoc ? (
+                        <>
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                          <span>Uploading to AWS S3...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Upload className="h-4 w-4" />
+                          <span>Upload Document</span>
+                        </>
+                      )}
+                    </button>
+                  </form>
+
+                  {docSuccess && (
+                    <div className="p-3 rounded-lg bg-green-50 border border-green-300 flex items-center gap-2 text-xs text-green-800">
+                      <CheckCircle2 className="h-4 w-4 shrink-0" />
+                      <span>{docSuccess}</span>
+                    </div>
+                  )}
+
+                  {docError && (
+                    <div className="p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
+                      <AlertCircle className="h-4 w-4 shrink-0" />
+                      <span>{docError}</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* ADD / EDIT PAYMENT MODAL */}
@@ -1933,6 +2299,120 @@ export default function Customers() {
                       : editingPayment
                       ? "Update Payment"
                       : "Save Payment"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* ADD / EDIT VISIT MODAL */}
+        {showVisitModal && (
+          <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+            <div className="bg-white rounded-xl border border-gray-200 shadow-lg max-w-md w-full p-6">
+              <div className="flex items-center justify-between border-b border-gray-200 pb-3 mb-4">
+                <div>
+                  <h3 className="text-base font-bold text-sentinel-dark">
+                    {editingVisit
+                      ? `Edit Visit #${editingVisit.id}`
+                      : `Log Visit • ${selectedBill.bill_number}`}
+                  </h3>
+                  <p className="text-[11px] text-gray-500 mt-0.5">
+                    Record office or client visits related to this bill.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeVisitModal}
+                  disabled={savingVisit}
+                  className="text-gray-400 hover:text-gray-600 cursor-pointer"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              {visitModalError && (
+                <div className="mb-4 p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{visitModalError}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleSaveVisit} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-medium text-sentinel-dark">
+                    Visitor Name *
+                  </label>
+                  <div className="mt-1 relative">
+                    <User className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                    <input
+                      type="text"
+                      required
+                      value={visitForm.visitor_person_name}
+                      onChange={(e) =>
+                        setVisitForm({
+                          ...visitForm,
+                          visitor_person_name: e.target.value,
+                        })
+                      }
+                      placeholder="e.g. Rahul Sharma"
+                      className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-sentinel-dark">
+                    Visit Date *
+                  </label>
+                  <div className="mt-1 relative">
+                    <Calendar className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                    <input
+                      type="date"
+                      required
+                      value={visitForm.visit_date}
+                      onChange={(e) =>
+                        setVisitForm({ ...visitForm, visit_date: e.target.value })
+                      }
+                      className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-sentinel-dark">
+                    Visit Remarks
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={visitForm.remarks}
+                    onChange={(e) =>
+                      setVisitForm({ ...visitForm, remarks: e.target.value })
+                    }
+                    placeholder="e.g. Met accounts officer regarding pending payment; promised release next week."
+                    className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                  />
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={closeVisitModal}
+                    disabled={savingVisit}
+                    className="px-4 py-2 rounded-lg border border-gray-300 text-xs font-medium text-gray-700 hover:bg-gray-50 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingVisit}
+                    className="px-4 py-2 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                  >
+                    {savingVisit
+                      ? "Saving..."
+                      : editingVisit
+                      ? "Update Visit"
+                      : "Save Visit"}
                   </button>
                 </div>
               </form>
@@ -2141,7 +2621,7 @@ export default function Customers() {
                 No bills found for <strong>{viewingCustomer.customer_name}</strong> yet.
               </p>
               <p className="text-xs text-gray-400">
-                Create a bill right here to start recording payments and uploading S3 invoices, release orders, or tear sheets.
+                Create a bill right here to start recording payments, logging visits, and uploading S3 documents.
               </p>
             </div>
 
@@ -2167,7 +2647,7 @@ export default function Customers() {
           <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
             <div className="px-5 py-3.5 border-b border-gray-200 flex items-center justify-between">
               <h2 className="text-xs font-bold uppercase tracking-wider text-gray-600">
-                Customer Bills ({customerBills.length}) — Select a bill to open full details, payments & S3 documents
+                Customer Bills ({customerBills.length}) — Select a bill to open full details, payments, visits & S3 documents
               </h2>
             </div>
 

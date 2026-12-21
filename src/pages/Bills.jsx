@@ -18,8 +18,16 @@ import {
   Hash,
   Landmark,
   Plus,
+  MapPin,
+  ChevronDown,
 } from "lucide-react";
-import { billAPI, customerAPI, documentAPI, paymentAPI } from "../services/api";
+import {
+  billAPI,
+  customerAPI,
+  documentAPI,
+  paymentAPI,
+  visitAPI,
+} from "../services/api";
 
 const PAYMENT_MODES = [
   "NEFT",
@@ -40,8 +48,13 @@ export default function Bills() {
   const [statusFilter, setStatusFilter] = useState("");
   const [pagination, setPagination] = useState({ total: 0, page: 1, totalPages: 1 });
 
-  // Customers list for Create Bill dropdown
+  // Searchable Customer Dropdown state (Create Bill modal)
   const [customers, setCustomers] = useState([]);
+  const [customerSearchTerm, setCustomerSearchTerm] = useState("");
+  const [customerDropdownOpen, setCustomerDropdownOpen] = useState(false);
+  const [loadingCustomerOptions, setLoadingCustomerOptions] = useState(false);
+  const customerDropdownRef = useRef(null);
+  const customerSearchReqRef = useRef(0);
 
   // Global notifications
   const [successMsg, setSuccessMsg] = useState("");
@@ -86,6 +99,20 @@ export default function Bills() {
   const [savingPayment, setSavingPayment] = useState(false);
   const [paymentError, setPaymentError] = useState("");
   const [paymentSuccess, setPaymentSuccess] = useState("");
+
+  // Visits Split Modal state
+  const [visitBill, setVisitBill] = useState(null);
+  const [billVisits, setBillVisits] = useState([]);
+  const [loadingVisits, setLoadingVisits] = useState(false);
+  const [editingVisit, setEditingVisit] = useState(null);
+  const [visitForm, setVisitForm] = useState({
+    visitor_person_name: "",
+    visit_date: new Date().toISOString().split("T")[0],
+    remarks: "",
+  });
+  const [savingVisit, setSavingVisit] = useState(false);
+  const [visitError, setVisitError] = useState("");
+  const [visitSuccess, setVisitSuccess] = useState("");
 
   // Search Payment by Reference / UTR ID Modal state
   const [showRefModal, setShowRefModal] = useState(false);
@@ -142,6 +169,15 @@ export default function Bills() {
     };
   };
 
+  const formatCustomerLabel = (customer) => {
+    if (!customer) return "";
+    const contactName = (customer.contact_person_name || "").trim();
+    return contactName
+  ? `${customer.customer_name} (${contactName})`
+  : customer.customer_name;
+
+  };
+
   const toDateInputValue = (dateVal) => {
     if (!dateVal) return "";
     if (typeof dateVal === "string" && /^\d{4}-\d{2}-\d{2}$/.test(dateVal.trim())) {
@@ -180,12 +216,22 @@ export default function Bills() {
     }
   };
 
-  const fetchCustomerOptions = async () => {
+  const fetchCustomerOptions = async (q = "") => {
+    const requestId = ++customerSearchReqRef.current;
+    setLoadingCustomerOptions(true);
     try {
-      const res = await customerAPI.search();
-      setCustomers(res.data.customers || []);
+      const params = { page: 1, limit: 20 };
+      if (q.trim()) params.q = q.trim();
+      const res = await customerAPI.search(params);
+      if (requestId === customerSearchReqRef.current) {
+        setCustomers(res.data.customers || []);
+      }
     } catch (err) {
       console.error("Failed to load customers for dropdown:", err);
+    } finally {
+      if (requestId === customerSearchReqRef.current) {
+        setLoadingCustomerOptions(false);
+      }
     }
   };
 
@@ -193,8 +239,67 @@ export default function Bills() {
     if (hasFetched.current) return;
     hasFetched.current = true;
     fetchBills("", "");
-    fetchCustomerOptions();
   }, []);
+
+  // Debounced live backend search for the Customer dropdown in Create Bill modal
+  useEffect(() => {
+    if (!showCreateModal || billForm.customer_id) return;
+
+    const delay = customerSearchTerm.trim() ? 250 : 0;
+    const timer = setTimeout(() => {
+      fetchCustomerOptions(customerSearchTerm);
+    }, delay);
+
+    return () => clearTimeout(timer);
+  }, [showCreateModal, customerSearchTerm, billForm.customer_id]);
+
+  // Close customer dropdown when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (
+        customerDropdownRef.current &&
+        !customerDropdownRef.current.contains(e.target)
+      ) {
+        setCustomerDropdownOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
+
+  const openCreateBillModal = () => {
+    setModalError("");
+    setBillForm({
+      customer_id: "",
+      bill_number: "",
+      bill_date: new Date().toISOString().split("T")[0],
+      amount: "",
+      remarks: "",
+    });
+    setCustomerSearchTerm("");
+    setCustomerDropdownOpen(false);
+    setShowCreateModal(true);
+  };
+
+  const closeCreateBillModal = () => {
+    setShowCreateModal(false);
+    setCustomerDropdownOpen(false);
+    setCustomerSearchTerm("");
+    setModalError("");
+  };
+
+  const handleSelectCustomer = (customer) => {
+    setBillForm((prev) => ({ ...prev, customer_id: String(customer.id) }));
+    setCustomerSearchTerm(formatCustomerLabel(customer));
+    setCustomerDropdownOpen(false);
+    setModalError("");
+  };
+
+  const handleClearSelectedCustomer = () => {
+    setBillForm((prev) => ({ ...prev, customer_id: "" }));
+    setCustomerSearchTerm("");
+    setCustomerDropdownOpen(true);
+  };
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
@@ -210,6 +315,12 @@ export default function Bills() {
     e.preventDefault();
     setModalError("");
     setSuccessMsg("");
+
+    if (!billForm.customer_id) {
+      setModalError("Please search and select a registered customer from the list.");
+      setCustomerDropdownOpen(true);
+      return;
+    }
 
     const parsedAmount = parseFloat(billForm.amount);
     if (Number.isNaN(parsedAmount) || parsedAmount <= 0) {
@@ -237,6 +348,8 @@ export default function Bills() {
         amount: "",
         remarks: "",
       });
+      setCustomerSearchTerm("");
+      setCustomerDropdownOpen(false);
       setShowCreateModal(false);
       fetchBills(searchQuery, statusFilter);
     } catch (err) {
@@ -511,6 +624,133 @@ export default function Bills() {
     }
   };
 
+  // ==================== VISITS SPLIT MODAL HANDLERS ====================
+  const resetVisitForm = () => {
+    setEditingVisit(null);
+    setVisitForm({
+      visitor_person_name: "",
+      visit_date: new Date().toISOString().split("T")[0],
+      remarks: "",
+    });
+  };
+
+  const fetchBillVisits = async (billId) => {
+    setLoadingVisits(true);
+    setVisitError("");
+
+    try {
+      const res = await visitAPI.listByBill(billId);
+      setBillVisits(res.data.visits || res.data.data || []);
+    } catch (err) {
+      setVisitError(
+        err.response?.data?.message || "Failed to load visit records."
+      );
+    } finally {
+      setLoadingVisits(false);
+    }
+  };
+
+  const openVisitsModal = async (bill) => {
+    const billId = getBillId(bill);
+    setVisitBill(bill);
+    setBillVisits([]);
+    setVisitError("");
+    setVisitSuccess("");
+    resetVisitForm();
+    await fetchBillVisits(billId);
+  };
+
+  const startEditVisit = (visit) => {
+    setVisitError("");
+    setVisitSuccess("");
+    setEditingVisit(visit);
+    setVisitForm({
+      visitor_person_name: visit.visitor_person_name || "",
+      visit_date: toDateInputValue(visit.visit_date),
+      remarks: visit.remarks || "",
+    });
+  };
+
+  const handleSaveVisit = async (e) => {
+    e.preventDefault();
+    if (!visitBill) return;
+
+    setVisitError("");
+    setVisitSuccess("");
+
+    const billId = getBillId(visitBill);
+    const trimmedName = visitForm.visitor_person_name.trim();
+    const trimmedRemarks = visitForm.remarks.trim();
+
+    if (!trimmedName) {
+      setVisitError("Visitor Name is required.");
+      return;
+    }
+
+    if (!visitForm.visit_date) {
+      setVisitError("Visit Date is required.");
+      return;
+    }
+
+    setSavingVisit(true);
+
+    try {
+      let res;
+      if (editingVisit) {
+        const payload = {};
+        const originalName = (editingVisit.visitor_person_name || "").trim();
+        const originalDate = toDateInputValue(editingVisit.visit_date);
+        const originalRemarks = (editingVisit.remarks || "").trim();
+
+        if (trimmedName !== originalName) {
+          payload.visitor_person_name = trimmedName;
+        }
+        if (visitForm.visit_date !== originalDate) {
+          payload.visit_date = visitForm.visit_date;
+        }
+        if (trimmedRemarks !== originalRemarks) {
+          payload.remarks = trimmedRemarks || null;
+        }
+
+        if (Object.keys(payload).length === 0) {
+          setVisitError(
+            "No changes detected. Modify at least one field to save."
+          );
+          setSavingVisit(false);
+          return;
+        }
+
+        res = await visitAPI.update(editingVisit.id, payload);
+      } else {
+        const payload = {
+          visitor_person_name: trimmedName,
+          visit_date: visitForm.visit_date,
+        };
+        if (trimmedRemarks) {
+          payload.remarks = trimmedRemarks;
+        }
+        res = await visitAPI.create(billId, payload);
+      }
+
+      const wasEdit = Boolean(editingVisit);
+      resetVisitForm();
+      await fetchBillVisits(billId);
+      setVisitSuccess(
+        res.data?.message ||
+          (wasEdit
+            ? "Visit record updated successfully!"
+            : "Visit record created successfully!")
+      );
+    } catch (err) {
+      setVisitError(
+        err.response?.data?.message ||
+          "Unable to save visit record. Please check the entered values."
+      );
+    } finally {
+      setSavingVisit(false);
+    }
+  };
+
   // ==================== REFERENCE ID SEARCH HANDLERS ====================
   const openRefSearchModal = () => {
     setRefQuery("");
@@ -763,8 +1003,8 @@ export default function Bills() {
             Bills, Payments & S3 Document Vault
           </h1>
           <p className="text-xs text-gray-500 mt-0.5">
-            Track advertising invoices, payment installments, and pending balances •
-            Total Bills: {pagination.total}
+            Track advertising invoices, payment installments, follow-up visits, and
+            pending balances • Total Bills: {pagination.total}
           </p>
         </div>
 
@@ -780,11 +1020,7 @@ export default function Bills() {
 
           <button
             type="button"
-            onClick={() => {
-              setModalError("");
-              fetchCustomerOptions();
-              setShowCreateModal(true);
-            }}
+            onClick={openCreateBillModal}
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-sm font-semibold transition cursor-pointer"
           >
             <FilePlus className="h-4 w-4" />
@@ -934,6 +1170,15 @@ export default function Bills() {
 
                           <button
                             type="button"
+                            onClick={() => openVisitsModal(bill)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-[11px] font-semibold text-sentinel-dark transition cursor-pointer"
+                          >
+                            <MapPin className="h-3.5 w-3.5 text-sentinel-orange" />
+                            <span>Visits</span>
+                          </button>
+
+                          <button
+                            type="button"
                             onClick={() => openEditBillModal(bill)}
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-[11px] font-semibold text-sentinel-dark transition cursor-pointer"
                           >
@@ -960,7 +1205,7 @@ export default function Bills() {
         )}
       </div>
 
-      {/* CREATE BILL MODAL (NO RECEIVED FIELD) */}
+      {/* CREATE BILL MODAL (SEARCHABLE CUSTOMER DROPDOWN + NO RECEIVED FIELD) */}
       {showCreateModal && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-xl border border-gray-200 shadow-lg max-w-md w-full p-6">
@@ -974,7 +1219,8 @@ export default function Bills() {
                 </p>
               </div>
               <button
-                onClick={() => setShowCreateModal(false)}
+                type="button"
+                onClick={closeCreateBillModal}
                 className="text-gray-400 hover:text-gray-600 cursor-pointer"
               >
                 <X className="h-5 w-5" />
@@ -989,28 +1235,100 @@ export default function Bills() {
             )}
 
             <form onSubmit={handleCreateBill} className="space-y-4">
-              <div>
+              {/* Searchable Customer Dropdown */}
+              <div ref={customerDropdownRef} className="relative">
                 <label className="block text-xs font-medium text-sentinel-dark">
                   Customer / Department *
                 </label>
                 <div className="mt-1 relative">
-                  <Building2 className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
-                  <select
-                    required
-                    value={billForm.customer_id}
-                    onChange={(e) =>
-                      setBillForm({ ...billForm, customer_id: e.target.value })
-                    }
-                    className="pl-9 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
-                  >
-                    <option value="">Select registered customer...</option>
-                    {customers.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.customer_name} (#{c.id})
-                      </option>
-                    ))}
-                  </select>
+                  <Building2 className="h-4 w-4 text-gray-400 absolute left-3 top-2.5 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={customerSearchTerm}
+                    onFocus={() => setCustomerDropdownOpen(true)}
+                    onChange={(e) => {
+                      setCustomerSearchTerm(e.target.value);
+                      if (billForm.customer_id) {
+                        setBillForm((prev) => ({ ...prev, customer_id: "" }));
+                      }
+                      setCustomerDropdownOpen(true);
+                    }}
+                    placeholder="Search customer or contact person..."
+                    autoComplete="off"
+                    className="pl-9 pr-14 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                  />
+
+                  <div className="absolute right-2.5 top-2.5 flex items-center gap-1">
+                    {loadingCustomerOptions && (
+                      <Loader2 className="h-4 w-4 text-sentinel-orange animate-spin" />
+                    )}
+                    {customerSearchTerm && (
+                      <button
+                        type="button"
+                        onClick={handleClearSelectedCustomer}
+                        title="Clear selection"
+                        className="text-gray-400 hover:text-gray-600 cursor-pointer"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setCustomerDropdownOpen((prev) => !prev)}
+                      className="text-gray-400 hover:text-gray-600 cursor-pointer"
+                    >
+                      <ChevronDown
+                        className={`h-4 w-4 transition-transform ${
+                          customerDropdownOpen ? "rotate-180" : ""
+                        }`}
+                      />
+                    </button>
+                  </div>
                 </div>
+
+                {customerDropdownOpen && (
+                  <div className="absolute z-20 mt-1 w-full bg-white border border-gray-200 rounded-lg shadow-lg max-h-56 overflow-y-auto">
+                    {loadingCustomerOptions && customers.length === 0 ? (
+                      <div className="px-3 py-4 text-xs text-gray-500 flex items-center justify-center gap-2">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin text-sentinel-orange" />
+                        <span>Searching customers...</span>
+                      </div>
+                    ) : customers.length === 0 ? (
+                      <div className="px-3 py-4 text-xs text-gray-500 text-center">
+                        No matching customer found.
+                      </div>
+                    ) : (
+                      <ul className="divide-y divide-gray-100">
+                        {customers.map((c) => {
+                          const isSelected = String(c.id) === String(billForm.customer_id);
+                          return (
+                            <li key={c.id}>
+                              <button
+                                type="button"
+                                onClick={() => handleSelectCustomer(c)}
+                                className={`w-full text-left px-3 py-2 transition cursor-pointer ${
+                                  isSelected
+                                    ? "bg-orange-100 text-sentinel-dark"
+                                    : "hover:bg-orange-100/80 text-sentinel-dark"
+                                }`}
+                              >
+                                <div className="text-xs font-semibold truncate">
+                                  {formatCustomerLabel(c)}
+                                </div>
+                                {c.phone_number && (
+                                <div className="text-[11px] text-gray-500 font-mono mt-0.5">
+                                {c.phone_number}
+                                 </div>
+                                )}
+
+                              </button>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -1091,7 +1409,7 @@ export default function Bills() {
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
-                  onClick={() => setShowCreateModal(false)}
+                  onClick={closeCreateBillModal}
                   className="px-4 py-2 rounded-lg border border-gray-300 text-xs font-medium text-gray-700 hover:bg-gray-50 cursor-pointer"
                 >
                   Cancel
@@ -1261,8 +1579,11 @@ export default function Bills() {
                 <p className="text-xs text-gray-500 mt-0.5">
                   {paymentBill.customer_name ||
                     `Customer #${paymentBill.customer_id}`}{" "}
-                  • Billed: <strong className="font-mono">{formatCurrency(paymentBill.amount)}</strong> •
-                  Received:{" "}
+                  • Billed:{" "}
+                  <strong className="font-mono">
+                    {formatCurrency(paymentBill.amount)}
+                  </strong>{" "}
+                  • Received:{" "}
                   <strong className="font-mono text-green-700">
                     {formatCurrency(paymentBill.received)}
                   </strong>{" "}
@@ -1582,6 +1903,240 @@ export default function Bills() {
                   <div className="p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
                     <AlertCircle className="h-4 w-4 shrink-0" />
                     <span>{paymentError}</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* VISITS SPLIT MODAL (LEFT = VISIT LOG, RIGHT = ADD/EDIT VISIT) */}
+      {visitBill && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+          <div className="bg-white w-full max-w-4xl max-h-[85vh] rounded-xl flex flex-col shadow-xl border border-gray-200 overflow-hidden">
+            {/* Modal Header */}
+            <div className="px-5 py-4 border-b border-gray-200 flex items-center justify-between gap-3 shrink-0">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h3 className="text-base font-bold text-sentinel-dark">
+                    Visits • {visitBill.bill_number}
+                  </h3>
+                  {getStatusBadge(visitBill)}
+                </div>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  {visitBill.customer_name || `Customer #${visitBill.customer_id}`} •
+                  Pending Due:{" "}
+                  <strong className="font-mono text-red-700">
+                    {formatCurrency(getBillPending(visitBill))}
+                  </strong>
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setVisitBill(null);
+                  resetVisitForm();
+                }}
+                className="text-gray-400 hover:text-gray-600 cursor-pointer"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {/* Split Body */}
+            <div className="flex-1 overflow-y-auto md:overflow-hidden grid grid-cols-1 md:grid-cols-12">
+              {/* LEFT SIDE: Visit History List */}
+              <div className="md:col-span-7 p-5 md:border-r border-gray-200 flex flex-col md:overflow-hidden bg-gray-50/50">
+                <div className="flex items-center justify-between mb-3 shrink-0">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-gray-500">
+                    Recorded Visits ({billVisits.length})
+                  </h4>
+                  {editingVisit && (
+                    <button
+                      type="button"
+                      onClick={resetVisitForm}
+                      className="text-[11px] font-semibold text-sentinel-orange hover:underline cursor-pointer"
+                    >
+                      + Switch to New Visit
+                    </button>
+                  )}
+                </div>
+
+                {loadingVisits ? (
+                  <div className="py-10 flex items-center justify-center gap-2 text-xs text-gray-500">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Loading visit records...</span>
+                  </div>
+                ) : billVisits.length === 0 ? (
+                  <div className="py-10 text-center text-xs text-gray-500 border border-dashed border-gray-300 rounded-lg bg-white">
+                    No visits logged for this bill yet.
+                  </div>
+                ) : (
+                  <ul className="space-y-2.5 md:flex-1 md:overflow-y-auto pr-1">
+                    {billVisits.map((visit) => {
+                      const isEditingThis = editingVisit?.id === visit.id;
+                      return (
+                        <li
+                          key={visit.id}
+                          className={`p-3.5 rounded-lg border bg-white transition ${
+                            isEditingThis
+                              ? "border-sentinel-orange ring-1 ring-sentinel-orange/40"
+                              : "border-gray-200 hover:border-sentinel-orange/50"
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="space-y-1 min-w-0">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="text-xs font-bold text-sentinel-dark">
+                                  {visit.visitor_person_name}
+                                </span>
+                                <span className="px-2 py-0.5 rounded-full bg-orange-50 text-sentinel-orange text-[10px] font-semibold">
+                                  {visit.visit_date
+                                    ? new Date(visit.visit_date).toLocaleDateString(
+                                        "en-IN"
+                                      )
+                                    : "—"}
+                                </span>
+                              </div>
+
+                              {visit.remarks && (
+                                <p className="text-xs text-gray-600 whitespace-pre-wrap">
+                                  {visit.remarks}
+                                </p>
+                              )}
+
+                              {(visit.updated_at || visit.created_at) && (
+                                <div className="text-[10px] text-gray-400">
+                                  Updated:{" "}
+                                  {new Date(
+                                    visit.updated_at || visit.created_at
+                                  ).toLocaleString("en-IN")}
+                                </div>
+                              )}
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => startEditVisit(visit)}
+                              className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-[11px] font-semibold text-sentinel-dark cursor-pointer"
+                            >
+                              <Pencil className="h-3 w-3 text-sentinel-orange" />
+                              <span>Edit</span>
+                            </button>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+
+              {/* RIGHT SIDE: Log / Edit Visit Form */}
+              <div className="md:col-span-5 p-5 bg-white md:overflow-y-auto space-y-3">
+                <form
+                  onSubmit={handleSaveVisit}
+                  className="p-4 rounded-xl bg-gray-50 border border-gray-200 space-y-3"
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="text-xs font-bold text-sentinel-dark">
+                      {editingVisit
+                        ? `Edit Visit #${editingVisit.id}`
+                        : "Log New Visit"}
+                    </div>
+                    {editingVisit && (
+                      <button
+                        type="button"
+                        onClick={resetVisitForm}
+                        className="text-[11px] text-gray-500 hover:text-sentinel-dark cursor-pointer"
+                      >
+                        Cancel Edit
+                      </button>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-medium text-gray-700 mb-1">
+                      Visitor Name *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={visitForm.visitor_person_name}
+                      onChange={(e) =>
+                        setVisitForm({
+                          ...visitForm,
+                          visitor_person_name: e.target.value,
+                        })
+                      }
+                      placeholder="e.g. Rahul Sharma"
+                      className="w-full rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs focus:border-sentinel-orange focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-medium text-gray-700 mb-1">
+                      Visit Date *
+                    </label>
+                    <input
+                      type="date"
+                      required
+                      value={visitForm.visit_date}
+                      onChange={(e) =>
+                        setVisitForm({ ...visitForm, visit_date: e.target.value })
+                      }
+                      className="w-full rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs focus:border-sentinel-orange focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-medium text-gray-700 mb-1">
+                      Remarks
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={visitForm.remarks}
+                      onChange={(e) =>
+                        setVisitForm({ ...visitForm, remarks: e.target.value })
+                      }
+                      placeholder="Notes from the visit, person met, next follow-up date..."
+                      className="w-full rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs focus:border-sentinel-orange focus:outline-none"
+                    />
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={savingVisit}
+                    className="w-full py-2 px-4 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                  >
+                    {savingVisit ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        <span>Saving...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>
+                          {editingVisit ? "Update Visit" : "Save Visit"}
+                        </span>
+                      </>
+                    )}
+                  </button>
+                </form>
+
+                {visitSuccess && (
+                  <div className="p-3 rounded-lg bg-green-50 border border-green-300 flex items-center gap-2 text-xs text-green-800">
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                    <span>{visitSuccess}</span>
+                  </div>
+                )}
+
+                {visitError && (
+                  <div className="p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    <span>{visitError}</span>
                   </div>
                 )}
               </div>

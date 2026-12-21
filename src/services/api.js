@@ -83,7 +83,14 @@ export const paymentAPI = {
     api.get(`/payments/reference/${encodeURIComponent(referenceId.trim())}`),
 };
 
-// ==================== 5. BILL DOCUMENT APIs ====================
+// ==================== 5. BILL VISIT APIs ====================
+export const visitAPI = {
+  create: (billId, data) => api.post(`/visits/bill/${billId}`, data), // { visitor_person_name, visit_date, remarks? }
+  listByBill: (billId) => api.get(`/visits/bill/${billId}`),
+  update: (visitId, data) => api.patch(`/visits/${visitId}`, data),   // { visitor_person_name?, visit_date?, remarks? }
+};
+
+// ==================== 6. BILL DOCUMENT APIs ====================
 export const documentAPI = {
   upload: (billId, formData) =>
     api.post(`/documents/bills/${billId}`, formData, {
@@ -97,7 +104,7 @@ export const documentAPI = {
     }),
 };
 
-// ==================== 6. ADMIN-ONLY USER MANAGEMENT APIs ====================
+// ==================== 7. ADMIN-ONLY USER MANAGEMENT APIs ====================
 export const userAPI = {
   getAll: () => api.get("/users"),
   update: (userId, data) => api.patch(`/users/${userId}`, data), // { name, email, phone_number, role, password }
