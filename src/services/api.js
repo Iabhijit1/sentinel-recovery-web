@@ -67,14 +67,23 @@ export const customerAPI = {
 
 // ==================== 3. BILL APIs ====================
 export const billAPI = {
-  create: (data) => api.post("/bills/create", data),            // { customer_id, bill_number, bill_date, amount, received, remarks }
+  create: (data) => api.post("/bills/create", data),            // { customer_id, bill_number, bill_date, amount, remarks }
   search: (params) => api.get("/bills/search", { params }),     // { q, status, customer_id, date_from, date_to, min_amount, max_amount, page, limit }
   getByCustomer: (customerId, params = {}) =>
     api.get("/bills/search", { params: { customer_id: customerId, ...params } }),
-  update: (id, data) => api.patch(`/bills/update/${id}`, data), // { bill_number?, bill_date?, amount?, received?, remarks? }
+  update: (id, data) => api.patch(`/bills/update/${id}`, data), // { bill_number?, bill_date?, amount?, remarks? }
 };
 
-// ==================== 4. BILL DOCUMENT APIs ====================
+// ==================== 4. PAYMENT APIs ====================
+export const paymentAPI = {
+  add: (billId, data) => api.post(`/payments/bill/${billId}`, data), // { payment_date, amount, payment_mode?, bank_name?, payment_reference_id?, remarks? }
+  listByBill: (billId) => api.get(`/payments/bill/${billId}`),
+  update: (paymentId, data) => api.patch(`/payments/update/${paymentId}`, data),
+  searchByReference: (referenceId) =>
+    api.get(`/payments/reference/${encodeURIComponent(referenceId.trim())}`),
+};
+
+// ==================== 5. BILL DOCUMENT APIs ====================
 export const documentAPI = {
   upload: (billId, formData) =>
     api.post(`/documents/bills/${billId}`, formData, {
@@ -88,7 +97,7 @@ export const documentAPI = {
     }),
 };
 
-// ==================== 5. ADMIN-ONLY USER MANAGEMENT APIs ====================
+// ==================== 6. ADMIN-ONLY USER MANAGEMENT APIs ====================
 export const userAPI = {
   getAll: () => api.get("/users"),
   update: (userId, data) => api.patch(`/users/${userId}`, data), // { name, email, phone_number, role, password }

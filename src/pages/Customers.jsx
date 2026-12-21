@@ -21,8 +21,23 @@ import {
   MessageSquare,
   Pencil,
   ChevronRight,
+  CreditCard,
+  Plus,
+  Landmark,
+  Hash,
 } from "lucide-react";
-import { customerAPI, billAPI, documentAPI } from "../services/api";
+import { customerAPI, billAPI, documentAPI, paymentAPI } from "../services/api";
+
+const PAYMENT_MODES = [
+  "NEFT",
+  "RTGS",
+  "IMPS",
+  "UPI",
+  "Cheque",
+  "Cash",
+  "Demand Draft",
+  "Bank Transfer",
+];
 
 export default function Customers() {
   const [customers, setCustomers] = useState([]);
@@ -60,13 +75,12 @@ export default function Customers() {
   const [loadingCustomerBills, setLoadingCustomerBills] = useState(false);
   const [detailSuccessMsg, setDetailSuccessMsg] = useState("");
 
-  // Create Bill (+ Optional First Document Upload) Modal State
+  // Create Bill (+ Optional First Document Upload) Modal State (no received field)
   const [showCreateBillModal, setShowCreateBillModal] = useState(false);
   const [newBillForm, setNewBillForm] = useState({
     bill_number: "",
     bill_date: new Date().toISOString().split("T")[0],
     amount: "",
-    received: "0",
     remarks: "",
   });
   const [newBillFile, setNewBillFile] = useState(null);
@@ -77,17 +91,35 @@ export default function Customers() {
   const [creatingBill, setCreatingBill] = useState(false);
   const [billModalError, setBillModalError] = useState("");
 
-  // Edit Bill Modal State
+  // Edit Bill Modal State (no received field)
   const [editingBill, setEditingBill] = useState(null);
   const [editBillForm, setEditBillForm] = useState({
     bill_number: "",
     bill_date: "",
     amount: "",
-    received: "0",
     remarks: "",
   });
   const [updatingBill, setUpdatingBill] = useState(false);
   const [editBillError, setEditBillError] = useState("");
+
+  // Payment History & Add/Edit Payment Modal State
+  const [payments, setPayments] = useState([]);
+  const [loadingPayments, setLoadingPayments] = useState(false);
+  const [paymentError, setPaymentError] = useState("");
+  const [paymentSuccess, setPaymentSuccess] = useState("");
+
+  const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [editingPayment, setEditingPayment] = useState(null);
+  const [paymentForm, setPaymentForm] = useState({
+    payment_date: new Date().toISOString().split("T")[0],
+    amount: "",
+    payment_mode: "NEFT",
+    bank_name: "",
+    payment_reference_id: "",
+    remarks: "",
+  });
+  const [savingPayment, setSavingPayment] = useState(false);
+  const [paymentModalError, setPaymentModalError] = useState("");
 
   // S3 Document State
   const [documents, setDocuments] = useState([]);
@@ -129,6 +161,29 @@ export default function Customers() {
     const month = String(d.getMonth() + 1).padStart(2, "0");
     const day = String(d.getDate()).padStart(2, "0");
     return `${year}-${month}-${day}`;
+  };
+
+  const round2 = (num) => Math.round((Number(num) + Number.EPSILON) * 100) / 100;
+
+  const getBillId = (bill) => bill?.bill_id || bill?.id;
+
+  const getBillPending = (bill) => {
+    if (!bill) return 0;
+    if (bill.pending !== undefined && bill.pending !== null) {
+      return round2(Number(bill.pending));
+    }
+    return round2(Math.max(0, Number(bill.amount || 0) - Number(bill.received || 0)));
+  };
+
+  const mergeBillSummary = (existingBill, apiBill) => {
+    if (!apiBill) return existingBill;
+    return {
+      ...existingBill,
+      amount: apiBill.amount ?? existingBill.amount,
+      received: apiBill.received ?? existingBill.received,
+      pending: apiBill.pending ?? existingBill.pending,
+      status: apiBill.status ?? existingBill.status,
+    };
   };
 
   const fetchCustomers = async (q = "", page = 1) => {
@@ -282,10 +337,38 @@ export default function Customers() {
     }
   };
 
-  // ==================== VIEW CUSTOMER, BILLS & S3 DOCUMENTS ====================
-  const getBillId = (bill) => bill?.bill_id || bill?.id;
+  // ==================== VIEW CUSTOMER, BILLS, PAYMENTS & S3 DOCUMENTS ====================
+  const loadPaymentsForBill = async (billId) => {
+    setPayments([]);
+    setPaymentError("");
+    setLoadingPayments(true);
 
-  const loadDocumentsForBill = async (bill, forceRefresh = false) => {
+    try {
+      const res = await paymentAPI.listByBill(billId);
+      setPayments(res.data.payments || res.data.data || []);
+
+      if (res.data?.bill) {
+        setSelectedBill((prev) =>
+          prev && getBillId(prev) === billId
+            ? mergeBillSummary(prev, res.data.bill)
+            : prev
+        );
+        setCustomerBills((prev) =>
+          prev.map((b) =>
+            getBillId(b) === billId ? mergeBillSummary(b, res.data.bill) : b
+          )
+        );
+      }
+    } catch (err) {
+      setPaymentError(
+        err.response?.data?.message || "Failed to load payment history."
+      );
+    } finally {
+      setLoadingPayments(false);
+    }
+  };
+
+  const openBillDetails = async (bill, forceRefreshDocs = false) => {
     const billId = getBillId(bill);
     setSelectedBill(bill);
     setSelectedFile(null);
@@ -293,29 +376,36 @@ export default function Customers() {
     setDocDate(new Date().toISOString().split("T")[0]);
     setDocError("");
     setDocSuccess("");
+    setPaymentError("");
+    setPaymentSuccess("");
     setDetailSuccessMsg("");
     scrollToTop();
 
-    // Use embedded documents from billAPI.getByCustomer if already loaded
-    if (!forceRefresh && Array.isArray(bill.documents)) {
-      setDocuments(bill.documents);
-      setLoadingDocs(false);
-      return;
-    }
+    const paymentsPromise = loadPaymentsForBill(billId);
 
-    setDocuments([]);
-    setLoadingDocs(true);
+    const docsPromise = (async () => {
+      if (!forceRefreshDocs && Array.isArray(bill.documents)) {
+        setDocuments(bill.documents);
+        setLoadingDocs(false);
+        return;
+      }
 
-    try {
-      const res = await documentAPI.listByBill(billId);
-      setDocuments(res.data.documents || res.data.data || []);
-    } catch (err) {
-      setDocError(
-        err.response?.data?.message || "Failed to load attached documents."
-      );
-    } finally {
-      setLoadingDocs(false);
-    }
+      setDocuments([]);
+      setLoadingDocs(true);
+
+      try {
+        const res = await documentAPI.listByBill(billId);
+        setDocuments(res.data.documents || res.data.data || []);
+      } catch (err) {
+        setDocError(
+          err.response?.data?.message || "Failed to load attached documents."
+        );
+      } finally {
+        setLoadingDocs(false);
+      }
+    })();
+
+    await Promise.all([paymentsPromise, docsPromise]);
   };
 
   const handleViewCustomer = async (customer) => {
@@ -323,8 +413,11 @@ export default function Customers() {
     setCustomerBills([]);
     setSelectedBill(null);
     setDocuments([]);
+    setPayments([]);
     setDocError("");
     setDocSuccess("");
+    setPaymentError("");
+    setPaymentSuccess("");
     setDetailSuccessMsg("");
     setLoadingCustomerBills(true);
     scrollToTop();
@@ -345,12 +438,17 @@ export default function Customers() {
   const handleBackToBills = () => {
     setSelectedBill(null);
     setDocuments([]);
+    setPayments([]);
     setSelectedFile(null);
     setDocName("");
     setDocError("");
     setDocSuccess("");
+    setPaymentError("");
+    setPaymentSuccess("");
     setDetailSuccessMsg("");
     setEditingDoc(null);
+    setShowPaymentModal(false);
+    setEditingPayment(null);
     scrollToTop();
   };
 
@@ -359,12 +457,17 @@ export default function Customers() {
     setCustomerBills([]);
     setSelectedBill(null);
     setDocuments([]);
+    setPayments([]);
     setDocError("");
     setDocSuccess("");
+    setPaymentError("");
+    setPaymentSuccess("");
     setDetailSuccessMsg("");
     setShowCreateBillModal(false);
     setEditingBill(null);
     setEditingDoc(null);
+    setShowPaymentModal(false);
+    setEditingPayment(null);
     scrollToTop();
   };
 
@@ -376,7 +479,6 @@ export default function Customers() {
       bill_number: "",
       bill_date: today,
       amount: "",
-      received: "0",
       remarks: "",
     });
     setNewBillFile(null);
@@ -390,9 +492,8 @@ export default function Customers() {
     if (!viewingCustomer) return;
 
     const parsedAmount = parseFloat(newBillForm.amount);
-    const parsedReceived = parseFloat(newBillForm.received || 0);
-    if (parsedReceived > parsedAmount) {
-      setBillModalError("Amount received cannot exceed the total bill amount.");
+    if (Number.isNaN(parsedAmount) || parsedAmount <= 0) {
+      setBillModalError("Please enter a valid total bill amount greater than 0.");
       return;
     }
 
@@ -405,7 +506,6 @@ export default function Customers() {
         bill_number: newBillForm.bill_number.trim(),
         bill_date: newBillForm.bill_date,
         amount: parsedAmount,
-        received: parsedReceived,
         remarks: newBillForm.remarks.trim(),
       };
 
@@ -458,14 +558,14 @@ export default function Customers() {
       setShowCreateBillModal(false);
 
       if (matchedBill) {
-        await loadDocumentsForBill(matchedBill, true);
+        await openBillDetails(matchedBill, true);
         if (uploadWarning) {
           setDocError(uploadWarning);
         } else {
           setDocSuccess(
             uploadedFirstDoc
               ? "Bill created and document uploaded to AWS S3!"
-              : "Bill created! You can now upload S3 documents."
+              : "Bill created! You can now record payments or upload S3 documents."
           );
         }
       }
@@ -490,10 +590,6 @@ export default function Customers() {
         bill.amount !== undefined && bill.amount !== null
           ? String(Number(bill.amount))
           : "",
-      received:
-        bill.received !== undefined && bill.received !== null
-          ? String(Number(bill.received))
-          : "0",
       remarks: bill.remarks ?? bill.remark ?? "",
     });
   };
@@ -505,18 +601,19 @@ export default function Customers() {
     setEditBillError("");
 
     const parsedAmount = parseFloat(editBillForm.amount);
-    const parsedReceived = parseFloat(editBillForm.received || 0);
+    const currentReceived = Number(editingBill.received || 0);
 
-    if (Number.isNaN(parsedAmount) || parsedAmount < 0) {
-      setEditBillError("Please enter a valid total amount.");
+    if (Number.isNaN(parsedAmount) || parsedAmount <= 0) {
+      setEditBillError("Please enter a valid total amount greater than 0.");
       return;
     }
-    if (Number.isNaN(parsedReceived) || parsedReceived < 0) {
-      setEditBillError("Please enter a valid received amount.");
-      return;
-    }
-    if (parsedReceived > parsedAmount) {
-      setEditBillError("Amount received cannot exceed the total bill amount.");
+
+    if (round2(parsedAmount) < round2(currentReceived)) {
+      setEditBillError(
+        `Total bill amount cannot be less than the already received amount (${formatCurrency(
+          currentReceived
+        )}).`
+      );
       return;
     }
 
@@ -542,12 +639,8 @@ export default function Customers() {
       payload.bill_date = editBillForm.bill_date;
     }
 
-    if (parsedAmount !== Number(editingBill.amount || 0)) {
+    if (round2(parsedAmount) !== round2(Number(editingBill.amount || 0))) {
       payload.amount = parsedAmount;
-    }
-
-    if (parsedReceived !== Number(editingBill.received || 0)) {
-      payload.received = parsedReceived;
     }
 
     if (trimmedRemarks !== originalRemarks) {
@@ -565,11 +658,11 @@ export default function Customers() {
     try {
       const res = await billAPI.update(billId, payload);
       const returnedBill = res.data?.bill || {};
-      const computedPending = Math.max(0, parsedAmount - parsedReceived);
+      const computedPending = round2(Math.max(0, parsedAmount - currentReceived));
       const computedStatus =
-        parsedAmount > 0 && parsedReceived >= parsedAmount
+        parsedAmount > 0 && currentReceived >= parsedAmount
           ? "paid"
-          : parsedReceived > 0
+          : currentReceived > 0
           ? "partially_paid"
           : "pending";
 
@@ -599,6 +692,142 @@ export default function Customers() {
       );
     } finally {
       setUpdatingBill(false);
+    }
+  };
+
+  // ==================== PAYMENT ADD / EDIT HANDLERS ====================
+  const openAddPaymentModal = () => {
+    setPaymentModalError("");
+    setEditingPayment(null);
+    setPaymentForm({
+      payment_date: new Date().toISOString().split("T")[0],
+      amount: "",
+      payment_mode: "NEFT",
+      bank_name: "",
+      payment_reference_id: "",
+      remarks: "",
+    });
+    setShowPaymentModal(true);
+  };
+
+  const openEditPaymentModal = (payment) => {
+    setPaymentModalError("");
+    setEditingPayment(payment);
+    setPaymentForm({
+      payment_date: toDateInputValue(payment.payment_date),
+      amount:
+        payment.amount !== undefined && payment.amount !== null
+          ? String(Number(payment.amount))
+          : "",
+      payment_mode: payment.payment_mode || "",
+      bank_name: payment.bank_name || "",
+      payment_reference_id: payment.payment_reference_id || "",
+      remarks: payment.remarks || "",
+    });
+    setShowPaymentModal(true);
+  };
+
+  const closePaymentModal = () => {
+    if (savingPayment) return;
+    setShowPaymentModal(false);
+    setEditingPayment(null);
+    setPaymentModalError("");
+  };
+
+  const handleSavePayment = async (e) => {
+    e.preventDefault();
+    if (!selectedBill) return;
+
+    setPaymentModalError("");
+    setPaymentError("");
+    setPaymentSuccess("");
+
+    const billId = getBillId(selectedBill);
+    const parsedAmount = parseFloat(paymentForm.amount);
+
+    if (!paymentForm.payment_date) {
+      setPaymentModalError("Payment date is required.");
+      return;
+    }
+
+    if (Number.isNaN(parsedAmount) || parsedAmount <= 0) {
+      setPaymentModalError("Payment amount must be greater than zero.");
+      return;
+    }
+
+    const currentPending = getBillPending(selectedBill);
+    const maxAllowed = editingPayment
+      ? round2(currentPending + Number(editingPayment.amount || 0))
+      : currentPending;
+
+    if (round2(parsedAmount) > maxAllowed) {
+      setPaymentModalError(
+        `Payment amount cannot exceed the remaining balance (${formatCurrency(
+          maxAllowed
+        )}).`
+      );
+      return;
+    }
+
+    setSavingPayment(true);
+
+    try {
+      let res;
+      if (editingPayment) {
+        const updatePayload = {
+          payment_date: paymentForm.payment_date,
+          amount: parsedAmount,
+          payment_mode: paymentForm.payment_mode.trim() || null,
+          bank_name: paymentForm.bank_name.trim() || null,
+          payment_reference_id: paymentForm.payment_reference_id.trim() || null,
+          remarks: paymentForm.remarks.trim() || null,
+        };
+        res = await paymentAPI.update(editingPayment.id, updatePayload);
+      } else {
+        const addPayload = {
+          payment_date: paymentForm.payment_date,
+          amount: parsedAmount,
+        };
+        if (paymentForm.payment_mode.trim()) {
+          addPayload.payment_mode = paymentForm.payment_mode.trim();
+        }
+        if (paymentForm.bank_name.trim()) {
+          addPayload.bank_name = paymentForm.bank_name.trim();
+        }
+        if (paymentForm.payment_reference_id.trim()) {
+          addPayload.payment_reference_id = paymentForm.payment_reference_id.trim();
+        }
+        if (paymentForm.remarks.trim()) {
+          addPayload.remarks = paymentForm.remarks.trim();
+        }
+        res = await paymentAPI.add(billId, addPayload);
+      }
+
+      if (res.data?.bill) {
+        setSelectedBill((prev) => mergeBillSummary(prev, res.data.bill));
+        setCustomerBills((prev) =>
+          prev.map((b) =>
+            getBillId(b) === billId ? mergeBillSummary(b, res.data.bill) : b
+          )
+        );
+      }
+
+      setShowPaymentModal(false);
+      setEditingPayment(null);
+      await loadPaymentsForBill(billId);
+      setPaymentSuccess(
+        res.data?.message ||
+          (editingPayment
+            ? "Payment updated successfully!"
+            : "Payment added successfully!")
+      );
+    } catch (err) {
+      setPaymentModalError(
+        err.response?.data?.message ||
+          "Unable to save payment. Please verify the details and try again."
+      );
+    } finally {
+      setSavingPayment(false);
     }
   };
 
@@ -926,7 +1155,7 @@ export default function Customers() {
     );
   };
 
-  // ==================== SHARED EDIT BILL MODAL ====================
+  // ==================== SHARED EDIT BILL MODAL (NO RECEIVED FIELD) ====================
   const renderEditBillModal = () => {
     if (!editingBill) return null;
 
@@ -939,7 +1168,7 @@ export default function Customers() {
                 Edit Bill • {editingBill.bill_number}
               </h3>
               <p className="text-[11px] text-gray-500 mt-0.5">
-                Pending due and payment status are recalculated automatically.
+                Payments received are managed separately in Payment History.
               </p>
             </div>
             <button
@@ -1002,48 +1231,30 @@ export default function Customers() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-sentinel-dark">
-                  Total Amount (₹) *
-                </label>
-                <div className="mt-1 relative">
-                  <IndianRupee className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    required
-                    value={editBillForm.amount}
-                    onChange={(e) =>
-                      setEditBillForm({ ...editBillForm, amount: e.target.value })
-                    }
-                    className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
-                  />
-                </div>
+            <div>
+              <label className="block text-xs font-medium text-sentinel-dark">
+                Total Amount (₹) *
+              </label>
+              <div className="mt-1 relative">
+                <IndianRupee className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  required
+                  value={editBillForm.amount}
+                  onChange={(e) =>
+                    setEditBillForm({ ...editBillForm, amount: e.target.value })
+                  }
+                  className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                />
               </div>
-
-              <div>
-                <label className="block text-xs font-medium text-sentinel-dark">
-                  Amount Received (₹)
-                </label>
-                <div className="mt-1 relative">
-                  <IndianRupee className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={editBillForm.received}
-                    onChange={(e) =>
-                      setEditBillForm({
-                        ...editBillForm,
-                        received: e.target.value,
-                      })
-                    }
-                    className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
-                  />
-                </div>
-              </div>
+              <p className="text-[11px] text-gray-500 mt-1">
+                Received so far:{" "}
+                <span className="font-mono font-semibold text-green-700">
+                  {formatCurrency(editingBill.received)}
+                </span>
+              </p>
             </div>
 
             <div>
@@ -1083,8 +1294,13 @@ export default function Customers() {
     );
   };
 
-  // ==================== 3RD PAGE: DEDICATED BILL DETAILS & S3 DOCUMENTS VIEW ====================
+  // ==================== 3RD PAGE: DEDICATED BILL DETAILS, PAYMENTS & S3 DOCUMENTS VIEW ====================
   if (viewingCustomer && selectedBill) {
+    const remainingPending = getBillPending(selectedBill);
+    const maxEditableAmount = editingPayment
+      ? round2(remainingPending + Number(editingPayment.amount || 0))
+      : remainingPending;
+
     return (
       <div className="space-y-6">
         {/* Breadcrumb Trail */}
@@ -1135,14 +1351,26 @@ export default function Customers() {
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => openEditBillModal(selectedBill)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-xs font-semibold text-sentinel-dark transition cursor-pointer self-start sm:self-auto"
-          >
-            <Pencil className="h-3.5 w-3.5 text-sentinel-orange" />
-            <span>Edit Bill</span>
-          </button>
+          <div className="flex items-center gap-2 self-start sm:self-auto">
+            <button
+              type="button"
+              onClick={() => openEditBillModal(selectedBill)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-xs font-semibold text-sentinel-dark transition cursor-pointer"
+            >
+              <Pencil className="h-3.5 w-3.5 text-sentinel-orange" />
+              <span>Edit Bill</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={openAddPaymentModal}
+              disabled={remainingPending <= 0}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>{remainingPending <= 0 ? "Fully Paid" : "Add Payment"}</span>
+            </button>
+          </div>
         </div>
 
         {detailSuccessMsg && (
@@ -1160,7 +1388,7 @@ export default function Customers() {
           </div>
         )}
 
-        {/* Main Bill Details + S3 Documents Card */}
+        {/* Main Bill Summary Card */}
         <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6 space-y-5">
           {/* Financial & Metadata Grid */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -1190,15 +1418,7 @@ export default function Customers() {
                 <span>Pending Due</span>
               </div>
               <div className="mt-1 text-sm font-bold font-mono text-red-800">
-                {formatCurrency(
-                  selectedBill.pending !== undefined
-                    ? selectedBill.pending
-                    : Math.max(
-                        0,
-                        Number(selectedBill.amount || 0) -
-                          Number(selectedBill.received || 0)
-                      )
-                )}
+                {formatCurrency(remainingPending)}
               </div>
             </div>
 
@@ -1227,8 +1447,130 @@ export default function Customers() {
                 "No remarks recorded for this bill."}
             </p>
           </div>
+        </div>
 
-          {/* Side-by-Side S3 Documents Section: Left = Scrollable Files, Right = Upload Form */}
+        {/* ==================== PAYMENT HISTORY CARD ==================== */}
+        <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
+          <div className="px-6 py-4 border-b border-gray-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <CreditCard className="h-4 w-4 text-sentinel-orange" />
+              <h2 className="text-xs font-bold uppercase tracking-wider text-gray-700">
+                Payment History ({payments.length})
+              </h2>
+            </div>
+
+            <button
+              type="button"
+              onClick={openAddPaymentModal}
+              disabled={remainingPending <= 0}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer self-start sm:self-auto"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>{remainingPending <= 0 ? "Bill Fully Paid" : "Record Payment"}</span>
+            </button>
+          </div>
+
+          {paymentSuccess && (
+            <div className="mx-6 mt-4 p-3 rounded-lg bg-green-50 border border-green-300 flex items-center justify-between text-xs text-green-800">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                <span>{paymentSuccess}</span>
+              </div>
+              <button
+                onClick={() => setPaymentSuccess("")}
+                className="cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+
+          {paymentError && (
+            <div className="mx-6 mt-4 p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{paymentError}</span>
+            </div>
+          )}
+
+          <div className="p-6 pt-4">
+            {loadingPayments ? (
+              <div className="py-8 flex items-center justify-center gap-2 text-xs text-gray-500">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>Loading payment records...</span>
+              </div>
+            ) : payments.length === 0 ? (
+              <div className="py-8 text-center text-xs text-gray-500 border border-dashed border-gray-300 rounded-lg bg-gray-50/50">
+                No payments recorded for this bill yet.
+              </div>
+            ) : (
+              <div className="overflow-x-auto border border-gray-200 rounded-lg">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-gray-50 border-b border-gray-200 text-[11px] uppercase text-gray-500">
+                      <th className="py-2.5 px-3.5">Payment Date</th>
+                      <th className="py-2.5 px-3.5 text-right">Amount</th>
+                      <th className="py-2.5 px-3.5">Mode</th>
+                      <th className="py-2.5 px-3.5">Bank</th>
+                      <th className="py-2.5 px-3.5">Reference / UTR ID</th>
+                      <th className="py-2.5 px-3.5">Remarks</th>
+                      <th className="py-2.5 px-3.5 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-200">
+                    {payments.map((payment) => (
+                      <tr key={payment.id} className="hover:bg-gray-50">
+                        <td className="py-2.5 px-3.5 whitespace-nowrap text-gray-700">
+                          {payment.payment_date
+                            ? new Date(payment.payment_date).toLocaleDateString(
+                                "en-IN"
+                              )
+                            : "—"}
+                        </td>
+                        <td className="py-2.5 px-3.5 text-right font-mono font-semibold text-green-700 whitespace-nowrap">
+                          {formatCurrency(payment.amount)}
+                        </td>
+                        <td className="py-2.5 px-3.5 whitespace-nowrap">
+                          {payment.payment_mode ? (
+                            <span className="px-2 py-0.5 rounded-full bg-gray-100 text-sentinel-dark text-[11px] font-medium">
+                              {payment.payment_mode}
+                            </span>
+                          ) : (
+                            "—"
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3.5 text-gray-600">
+                          {payment.bank_name || "—"}
+                        </td>
+                        <td className="py-2.5 px-3.5 font-mono text-gray-700 whitespace-nowrap">
+                          {payment.payment_reference_id || "—"}
+                        </td>
+                        <td
+                          className="py-2.5 px-3.5 text-gray-600 max-w-xs truncate"
+                          title={payment.remarks || ""}
+                        >
+                          {payment.remarks || "—"}
+                        </td>
+                        <td className="py-2.5 px-3.5 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => openEditPaymentModal(payment)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-[11px] font-semibold text-sentinel-dark transition cursor-pointer"
+                          >
+                            <Pencil className="h-3 w-3 text-sentinel-orange" />
+                            <span>Edit</span>
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* ==================== S3 DOCUMENTS SECTION ==================== */}
+        <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
             {/* LEFT SIDE: Attached Files */}
             <div className="lg:col-span-7 p-4 rounded-xl bg-gray-50/70 border border-gray-200 flex flex-col">
@@ -1402,6 +1744,201 @@ export default function Customers() {
             </div>
           </div>
         </div>
+
+        {/* ADD / EDIT PAYMENT MODAL */}
+        {showPaymentModal && (
+          <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+            <div className="bg-white rounded-xl border border-gray-200 shadow-lg max-w-md w-full p-6 max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between border-b border-gray-200 pb-3 mb-4">
+                <div>
+                  <h3 className="text-base font-bold text-sentinel-dark">
+                    {editingPayment
+                      ? `Edit Payment #${editingPayment.id}`
+                      : `Add Payment • ${selectedBill.bill_number}`}
+                  </h3>
+                  <p className="text-[11px] text-gray-500 mt-0.5">
+                    Max allowed amount:{" "}
+                    <span className="font-mono font-semibold text-sentinel-dark">
+                      {formatCurrency(maxEditableAmount)}
+                    </span>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={closePaymentModal}
+                  disabled={savingPayment}
+                  className="text-gray-400 hover:text-gray-600 cursor-pointer"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              {paymentModalError && (
+                <div className="mb-4 p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{paymentModalError}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleSavePayment} className="space-y-4">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-sentinel-dark">
+                      Payment Date *
+                    </label>
+                    <div className="mt-1 relative">
+                      <Calendar className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                      <input
+                        type="date"
+                        required
+                        value={paymentForm.payment_date}
+                        onChange={(e) =>
+                          setPaymentForm({
+                            ...paymentForm,
+                            payment_date: e.target.value,
+                          })
+                        }
+                        className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-sentinel-dark">
+                      Amount (₹) *
+                    </label>
+                    <div className="mt-1 relative">
+                      <IndianRupee className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        max={maxEditableAmount > 0 ? maxEditableAmount : undefined}
+                        required
+                        value={paymentForm.amount}
+                        onChange={(e) =>
+                          setPaymentForm({ ...paymentForm, amount: e.target.value })
+                        }
+                        placeholder="15000"
+                        className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-sentinel-dark">
+                      Payment Mode
+                    </label>
+                    <select
+                      value={paymentForm.payment_mode}
+                      onChange={(e) =>
+                        setPaymentForm({
+                          ...paymentForm,
+                          payment_mode: e.target.value,
+                        })
+                      }
+                      className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                    >
+                      <option value="">Select mode (optional)</option>
+                      {PAYMENT_MODES.map((mode) => (
+                        <option key={mode} value={mode}>
+                          {mode}
+                        </option>
+                      ))}
+                      {paymentForm.payment_mode &&
+                        !PAYMENT_MODES.includes(paymentForm.payment_mode) && (
+                          <option value={paymentForm.payment_mode}>
+                            {paymentForm.payment_mode}
+                          </option>
+                        )}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-sentinel-dark">
+                      Bank Name
+                    </label>
+                    <div className="mt-1 relative">
+                      <Landmark className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                      <input
+                        type="text"
+                        value={paymentForm.bank_name}
+                        onChange={(e) =>
+                          setPaymentForm({
+                            ...paymentForm,
+                            bank_name: e.target.value,
+                          })
+                        }
+                        placeholder="e.g. State Bank of India"
+                        className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-sentinel-dark">
+                    Payment Reference / UTR ID
+                  </label>
+                  <div className="mt-1 relative">
+                    <Hash className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                    <input
+                      type="text"
+                      value={paymentForm.payment_reference_id}
+                      onChange={(e) =>
+                        setPaymentForm({
+                          ...paymentForm,
+                          payment_reference_id: e.target.value,
+                        })
+                      }
+                      placeholder="e.g. NEFT202612190001"
+                      className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-sentinel-dark">
+                    Remarks
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={paymentForm.remarks}
+                    onChange={(e) =>
+                      setPaymentForm({ ...paymentForm, remarks: e.target.value })
+                    }
+                    placeholder="Optional payment note or installment description..."
+                    className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                  />
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={closePaymentModal}
+                    disabled={savingPayment}
+                    className="px-4 py-2 rounded-lg border border-gray-300 text-xs font-medium text-gray-700 hover:bg-gray-50 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingPayment}
+                    className="px-4 py-2 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                  >
+                    {savingPayment
+                      ? "Saving..."
+                      : editingPayment
+                      ? "Update Payment"
+                      : "Save Payment"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
 
         {/* EDIT S3 DOCUMENT MODAL */}
         {editingDoc && (
@@ -1604,7 +2141,7 @@ export default function Customers() {
                 No bills found for <strong>{viewingCustomer.customer_name}</strong> yet.
               </p>
               <p className="text-xs text-gray-400">
-                Create a bill right here to start uploading S3 invoices, release orders, or tear sheets.
+                Create a bill right here to start recording payments and uploading S3 invoices, release orders, or tear sheets.
               </p>
             </div>
 
@@ -1630,7 +2167,7 @@ export default function Customers() {
           <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
             <div className="px-5 py-3.5 border-b border-gray-200 flex items-center justify-between">
               <h2 className="text-xs font-bold uppercase tracking-wider text-gray-600">
-                Customer Bills ({customerBills.length}) — Select a bill to open full details & S3 documents
+                Customer Bills ({customerBills.length}) — Select a bill to open full details, payments & S3 documents
               </h2>
             </div>
 
@@ -1643,7 +2180,7 @@ export default function Customers() {
                     <th className="py-3 px-4 text-right">Billed</th>
                     <th className="py-3 px-4 text-right">Received</th>
                     <th className="py-3 px-4 text-right">Pending</th>
-                                        <th className="py-3 px-4">Status</th>
+                    <th className="py-3 px-4">Status</th>
                     <th className="py-3 px-4">Remarks</th>
                     <th className="py-3 px-4 text-right">Action</th>
                   </tr>
@@ -1651,18 +2188,12 @@ export default function Customers() {
                 <tbody className="divide-y divide-gray-200">
                   {customerBills.map((bill) => {
                     const billId = getBillId(bill);
-                    const pending =
-                      bill.pending !== undefined
-                        ? Number(bill.pending)
-                        : Math.max(
-                            0,
-                            Number(bill.amount || 0) - Number(bill.received || 0)
-                          );
+                    const pending = getBillPending(bill);
 
                     return (
                       <tr
                         key={billId}
-                        onClick={() => loadDocumentsForBill(bill)}
+                        onClick={() => openBillDetails(bill)}
                         className="cursor-pointer hover:bg-orange-100 transition"
                       >
                         <td className="py-3 px-4 font-mono font-semibold text-sentinel-dark whitespace-nowrap">
@@ -1710,7 +2241,6 @@ export default function Customers() {
           </div>
         )}
 
-
         {/* ==================== CREATE BILL (+ OPTIONAL UPLOAD) MODAL ==================== */}
         {showCreateBillModal && (
           <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
@@ -1721,7 +2251,7 @@ export default function Customers() {
                     Create Bill for {viewingCustomer.customer_name}
                   </h3>
                   <p className="text-[11px] text-gray-500 mt-0.5">
-                    Record an invoice and optionally upload its first S3 document right away.
+                    New bills start as Pending; record payments from the bill details page.
                   </p>
                 </div>
                 <button
@@ -1785,49 +2315,24 @@ export default function Customers() {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-sentinel-dark">
-                      Total Amount (₹) *
-                    </label>
-                    <div className="mt-1 relative">
-                      <IndianRupee className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        required
-                        value={newBillForm.amount}
-                        onChange={(e) =>
-                          setNewBillForm({ ...newBillForm, amount: e.target.value })
-                        }
-                        placeholder="50000"
-                        className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-medium text-sentinel-dark">
-                      Amount Received (₹)
-                    </label>
-                    <div className="mt-1 relative">
-                      <IndianRupee className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        value={newBillForm.received}
-                        onChange={(e) =>
-                          setNewBillForm({
-                            ...newBillForm,
-                            received: e.target.value,
-                          })
-                        }
-                        placeholder="0"
-                        className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
-                      />
-                    </div>
+                <div>
+                  <label className="block text-xs font-medium text-sentinel-dark">
+                    Total Amount (₹) *
+                  </label>
+                  <div className="mt-1 relative">
+                    <IndianRupee className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0.01"
+                      required
+                      value={newBillForm.amount}
+                      onChange={(e) =>
+                        setNewBillForm({ ...newBillForm, amount: e.target.value })
+                      }
+                      placeholder="50000"
+                      className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                    />
                   </div>
                 </div>
 
