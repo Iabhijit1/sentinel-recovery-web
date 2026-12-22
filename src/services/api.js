@@ -69,6 +69,7 @@ export const customerAPI = {
 export const billAPI = {
   create: (data) => api.post("/bills/create", data),            // { customer_id, bill_number, bill_date, amount, remarks }
   search: (params) => api.get("/bills/search", { params }),     // { q, status, customer_id, date_from, date_to, min_amount, max_amount, page, limit }
+  getSummary: () => api.get("/bills/summary"),                  // Overall KPI summary for Dashboard
   getByCustomer: (customerId, params = {}) =>
     api.get("/bills/search", { params: { customer_id: customerId, ...params } }),
   update: (id, data) => api.patch(`/bills/update/${id}`, data), // { bill_number?, bill_date?, amount?, remarks? }

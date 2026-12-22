@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import {
   Users,
   FileText,
@@ -13,6 +13,7 @@ import {
 import { customerAPI, billAPI } from "../services/api";
 
 export default function Dashboard() {
+  const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [customerCount, setCustomerCount] = useState(0);
@@ -22,9 +23,9 @@ export default function Dashboard() {
     total_amount: 0,
     total_received: 0,
     total_pending: 0,
-    paid_count: 0,
-    partial_count: 0,
-    pending_count: 0,
+    fully_paid: 0,
+    partially_paid: 0,
+    not_paid: 0,
   });
 
   const hasFetched = useRef(false);
@@ -38,9 +39,10 @@ export default function Dashboard() {
       setError("");
 
       try {
-        const [custRes, billRes] = await Promise.all([
+        const [custRes, summaryRes, billRes] = await Promise.all([
           customerAPI.search({ page: 1, limit: 1 }),
-          billAPI.search({ page: 1, limit: 100 }),
+          billAPI.getSummary(),
+          billAPI.search({ page: 1, limit: 6 }),
         ]);
 
         const totalCustomers =
@@ -48,50 +50,18 @@ export default function Dashboard() {
           (custRes.data.customers || []).length;
         setCustomerCount(totalCustomers);
 
-        const bills = billRes.data.bills || billRes.data.data || [];
-        const summary = billRes.data.summary;
-
-        // Calculate fallback totals from bills list in case backend summary is omitted
-        let calcAmount = 0;
-        let calcReceived = 0;
-        let calcPending = 0;
-        let paidCount = 0;
-        let partialCount = 0;
-        let pendingCount = 0;
-
-        bills.forEach((b) => {
-          const amt = Number(b.amount || 0);
-          const rec = Number(b.received || 0);
-          const pend = Math.max(0, amt - rec);
-
-          calcAmount += amt;
-          calcReceived += rec;
-          calcPending += pend;
-
-          const status = (b.status || "").toLowerCase();
-          if (status === "paid" || (amt > 0 && rec >= amt)) {
-            paidCount += 1;
-          } else if (status === "partial" || (rec > 0 && rec < amt)) {
-            partialCount += 1;
-          } else {
-            pendingCount += 1;
-          }
-        });
-
+        const summary = summaryRes.data?.summary || {};
         setMetrics({
-          total_bills:
-            summary?.total_bills ??
-            billRes.data.pagination?.total ??
-            bills.length,
-          total_amount: Number(summary?.total_amount ?? calcAmount),
-          total_received: Number(summary?.total_received ?? calcReceived),
-          total_pending: Number(summary?.total_pending ?? calcPending),
-          paid_count: paidCount,
-          partial_count: partialCount,
-          pending_count: pendingCount,
+          total_bills: Number(summary.total_bills || 0),
+          total_amount: Number(summary.total_amount || 0),
+          total_received: Number(summary.total_received || 0),
+          total_pending: Number(summary.total_pending || 0),
+          fully_paid: Number(summary.fully_paid || 0),
+          partially_paid: Number(summary.partially_paid || 0),
+          not_paid: Number(summary.not_paid || 0),
         });
 
-        // Show top 6 most recent or unpaid bills
+        const bills = billRes.data.bills || billRes.data.data || [];
         setRecentBills(bills.slice(0, 6));
       } catch (err) {
         setError(
@@ -133,7 +103,11 @@ export default function Dashboard() {
         </span>
       );
     }
-    if (status === "partial" || (received > 0 && received < amount)) {
+    if (
+      status === "partially_paid" ||
+      status === "partial" ||
+      (received > 0 && received < amount)
+    ) {
       return (
         <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-medium">
           Partial
@@ -192,7 +166,7 @@ export default function Dashboard() {
             {loading ? "—" : formatCurrency(metrics.total_received)}
           </div>
           <div className="mt-1 text-[11px] text-gray-400">
-            {metrics.paid_count} paid • {metrics.partial_count} partial
+            {metrics.fully_paid} paid • {metrics.partially_paid} partial
           </div>
         </div>
 
@@ -205,7 +179,7 @@ export default function Dashboard() {
             {loading ? "—" : formatCurrency(metrics.total_pending)}
           </div>
           <div className="mt-1 text-[11px] text-gray-400">
-            {metrics.pending_count + metrics.partial_count} open bill(s)
+            {metrics.not_paid + metrics.partially_paid} open bill(s)
           </div>
         </div>
 
@@ -324,7 +298,13 @@ export default function Dashboard() {
                     Number(bill.amount || 0) - Number(bill.received || 0)
                   );
                   return (
-                    <tr key={rowId} className="hover:bg-gray-50">
+                    <tr
+                      key={rowId}
+                      onClick={() =>
+                        navigate("/bills", { state: { openBill: bill } })
+                      }
+                      className="cursor-pointer hover:bg-orange-100 transition"
+                    >
                       <td className="py-3 px-4 font-mono font-semibold text-sentinel-dark">
                         {bill.bill_number}
                       </td>

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
   Search,
   UserPlus,
@@ -20,6 +21,7 @@ import {
   IndianRupee,
   MessageSquare,
   Pencil,
+  ChevronLeft,
   ChevronRight,
   CreditCard,
   Plus,
@@ -47,11 +49,29 @@ const PAYMENT_MODES = [
   "Bank Transfer",
 ];
 
+const PAGE_LIMIT_OPTIONS = [10, 25, 50, 75, 100];
+
+const getTodayLocalDate = () => {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+};
+
 export default function Customers() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const todayDate = getTodayLocalDate();
   const [customers, setCustomers] = useState([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [pagination, setPagination] = useState({ total: 0, page: 1, totalPages: 1 });
+  const [pageLimit, setPageLimit] = useState(10);
+
+  // Customer Bills Pagination State (2nd Page)
+  const [customerBillsPage, setCustomerBillsPage] = useState(1);
+  const [customerBillsLimit, setCustomerBillsLimit] = useState(10);
 
   // Add Customer Modal State
   const [showModal, setShowModal] = useState(false);
@@ -88,15 +108,13 @@ export default function Customers() {
   const [showCreateBillModal, setShowCreateBillModal] = useState(false);
   const [newBillForm, setNewBillForm] = useState({
     bill_number: "",
-    bill_date: new Date().toISOString().split("T")[0],
+    bill_date: todayDate,
     amount: "",
     remarks: "",
   });
   const [newBillFile, setNewBillFile] = useState(null);
   const [newBillDocName, setNewBillDocName] = useState("");
-  const [newBillDocDate, setNewBillDocDate] = useState(
-    new Date().toISOString().split("T")[0]
-  );
+  const [newBillDocDate, setNewBillDocDate] = useState(todayDate);
   const [creatingBill, setCreatingBill] = useState(false);
   const [billModalError, setBillModalError] = useState("");
 
@@ -120,7 +138,7 @@ export default function Customers() {
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [editingPayment, setEditingPayment] = useState(null);
   const [paymentForm, setPaymentForm] = useState({
-    payment_date: new Date().toISOString().split("T")[0],
+    payment_date: todayDate,
     amount: "",
     payment_mode: "NEFT",
     bank_name: "",
@@ -140,7 +158,7 @@ export default function Customers() {
   const [editingVisit, setEditingVisit] = useState(null);
   const [visitForm, setVisitForm] = useState({
     visitor_person_name: "",
-    visit_date: new Date().toISOString().split("T")[0],
+    visit_date: todayDate,
     remarks: "",
   });
   const [savingVisit, setSavingVisit] = useState(false);
@@ -151,7 +169,7 @@ export default function Customers() {
   const [loadingDocs, setLoadingDocs] = useState(false);
   const [selectedFile, setSelectedFile] = useState(null);
   const [docName, setDocName] = useState("");
-  const [docDate, setDocDate] = useState(new Date().toISOString().split("T")[0]);
+  const [docDate, setDocDate] = useState(todayDate);
   const [uploadingDoc, setUploadingDoc] = useState(false);
   const [docError, setDocError] = useState("");
   const [docSuccess, setDocSuccess] = useState("");
@@ -211,18 +229,31 @@ export default function Customers() {
     };
   };
 
-  const fetchCustomers = async (q = "", page = 1) => {
+  const fetchCustomers = async (
+    q = searchQuery,
+    page = 1,
+    limit = pageLimit
+  ) => {
     setLoading(true);
     try {
-      const params = { page, limit: 20 };
+      const params = { page, limit };
       if (q.trim()) params.q = q.trim();
       const res = await customerAPI.search(params);
-      const sortedCustomers = [...(res.data.customers || [])].sort(
-  (a, b) => Number(a.id) - Number(b.id)
-);
-setCustomers(sortedCustomers);
+      const list = res.data.customers || [];
+      const sortedCustomers = [...list].sort(
+        (a, b) => Number(a.id) - Number(b.id)
+      );
+      setCustomers(sortedCustomers);
 
-      setPagination(res.data.pagination || { total: 0, page: 1, totalPages: 1 });
+      const apiPag = res.data.pagination || {};
+      const total = Number(apiPag.total ?? list.length);
+      const currentPage = Number(apiPag.page ?? apiPag.currentPage ?? page);
+      const totalPages = Number(
+        apiPag.totalPages ??
+          apiPag.total_pages ??
+          Math.max(1, Math.ceil(total / limit))
+      );
+      setPagination({ total, page: currentPage, totalPages });
     } catch (err) {
       console.error("Failed to fetch customers:", err);
     } finally {
@@ -233,12 +264,63 @@ setCustomers(sortedCustomers);
   useEffect(() => {
     if (hasFetched.current) return;
     hasFetched.current = true;
-    fetchCustomers();
+    fetchCustomers("", 1, 10);
   }, []);
+
+  // Auto-open customer's bills when redirected from Bills.jsx
+  useEffect(() => {
+    const targetId = location.state?.openCustomerId;
+    if (!targetId) return;
+
+    const openTargetCustomer = async () => {
+      try {
+        const res = await customerAPI.search({
+          q: location.state?.openCustomerName || "",
+          page: 1,
+          limit: 100,
+        });
+        const matched = (res.data.customers || []).find(
+          (c) => String(c.id) === String(targetId)
+        );
+        handleViewCustomer(
+          matched || {
+            id: targetId,
+            customer_name: location.state?.openCustomerName || `Customer #${targetId}`,
+            contact_person_name: "",
+            phone_number: "",
+            email: "",
+          }
+        );
+      } catch {
+        handleViewCustomer({
+          id: targetId,
+          customer_name: location.state?.openCustomerName || `Customer #${targetId}`,
+          contact_person_name: "",
+          phone_number: "",
+          email: "",
+        });
+      } finally {
+        navigate("/customers", { replace: true, state: null });
+      }
+    };
+
+    openTargetCustomer();
+  }, [location.state]);
 
   const handleSearch = (e) => {
     e.preventDefault();
-    fetchCustomers(searchQuery, 1);
+    fetchCustomers(searchQuery, 1, pageLimit);
+  };
+
+  const handleLimitChange = (e) => {
+    const newLimit = Number(e.target.value);
+    setPageLimit(newLimit);
+    fetchCustomers(searchQuery, 1, newLimit);
+  };
+
+  const handlePageChange = (newPage) => {
+    if (newPage < 1 || newPage > pagination.totalPages || loading) return;
+    fetchCustomers(searchQuery, newPage, pageLimit);
   };
 
   const handleCreateCustomer = async (e) => {
@@ -263,7 +345,7 @@ setCustomers(sortedCustomers);
         phone_number: "",
       });
       setShowModal(false);
-      fetchCustomers(searchQuery, 1);
+      fetchCustomers(searchQuery, 1, pageLimit);
     } catch (err) {
       setError(
         err.response?.data?.message ||
@@ -424,7 +506,7 @@ setCustomers(sortedCustomers);
     setActiveBillTab(initialTab);
     setSelectedFile(null);
     setDocName("");
-    setDocDate(new Date().toISOString().split("T")[0]);
+    setDocDate(todayDate);
     setDocError("");
     setDocSuccess("");
     setPaymentError("");
@@ -465,6 +547,7 @@ setCustomers(sortedCustomers);
   const handleViewCustomer = async (customer) => {
     setViewingCustomer(customer);
     setCustomerBills([]);
+    setCustomerBillsPage(1);
     setSelectedBill(null);
     setActiveBillTab("payments");
     setDocuments([]);
@@ -519,6 +602,7 @@ setCustomers(sortedCustomers);
   const handleBackToCustomers = () => {
     setViewingCustomer(null);
     setCustomerBills([]);
+    setCustomerBillsPage(1);
     setSelectedBill(null);
     setActiveBillTab("payments");
     setDocuments([]);
@@ -543,17 +627,16 @@ setCustomers(sortedCustomers);
 
   // ==================== CREATE BILL HANDLERS ====================
   const openCreateBillModal = () => {
-    const today = new Date().toISOString().split("T")[0];
     setBillModalError("");
     setNewBillForm({
       bill_number: "",
-      bill_date: today,
+      bill_date: todayDate,
       amount: "",
       remarks: "",
     });
     setNewBillFile(null);
     setNewBillDocName("");
-    setNewBillDocDate(today);
+    setNewBillDocDate(todayDate);
     setShowCreateBillModal(true);
   };
 
@@ -585,6 +668,7 @@ setCustomers(sortedCustomers);
       const billsRes = await billAPI.getByCustomer(viewingCustomer.id);
       const updatedBills = billsRes.data.bills || billsRes.data.data || [];
       setCustomerBills(updatedBills);
+      setCustomerBillsPage(1);
 
       const createdId =
         createRes.data?.bill?.bill_id ||
@@ -771,7 +855,7 @@ setCustomers(sortedCustomers);
     setPaymentModalError("");
     setEditingPayment(null);
     setPaymentForm({
-      payment_date: new Date().toISOString().split("T")[0],
+      payment_date: todayDate,
       amount: "",
       payment_mode: "NEFT",
       bank_name: "",
@@ -908,7 +992,7 @@ setCustomers(sortedCustomers);
     setEditingVisit(null);
     setVisitForm({
       visitor_person_name: "",
-      visit_date: new Date().toISOString().split("T")[0],
+      visit_date: todayDate,
       remarks: "",
     });
     setShowVisitModal(true);
@@ -1401,6 +1485,7 @@ setCustomers(sortedCustomers);
                   <Calendar className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
                   <input
                     type="date"
+                    max={todayDate}
                     required
                     value={editBillForm.bill_date}
                     onChange={(e) =>
@@ -2044,6 +2129,7 @@ setCustomers(sortedCustomers);
                       </label>
                       <input
                         type="date"
+                        max={todayDate}
                         required
                         value={docDate}
                         onChange={(e) => setDocDate(e.target.value)}
@@ -2156,6 +2242,7 @@ setCustomers(sortedCustomers);
                       <Calendar className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
                       <input
                         type="date"
+                        max={todayDate}
                         required
                         value={paymentForm.payment_date}
                         onChange={(e) =>
@@ -2369,6 +2456,7 @@ setCustomers(sortedCustomers);
                     <Calendar className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
                     <input
                       type="date"
+                      max={todayDate}
                       required
                       value={visitForm.visit_date}
                       onChange={(e) =>
@@ -2473,6 +2561,7 @@ setCustomers(sortedCustomers);
                   </label>
                   <input
                     type="date"
+                    max={todayDate}
                     required
                     value={editDocForm.document_date}
                     onChange={(e) =>
@@ -2528,6 +2617,16 @@ setCustomers(sortedCustomers);
 
   // ==================== 2ND PAGE: CUSTOMER BILLS LIST VIEW ====================
   if (viewingCustomer) {
+    const totalCustomerBills = customerBills.length;
+    const totalCustomerBillsPages = Math.max(
+      1,
+      Math.ceil(totalCustomerBills / customerBillsLimit)
+    );
+    const paginatedCustomerBills = customerBills.slice(
+      (customerBillsPage - 1) * customerBillsLimit,
+      customerBillsPage * customerBillsLimit
+    );
+
     return (
       <div className="space-y-6">
         {/* Breadcrumb Trail */}
@@ -2666,7 +2765,7 @@ setCustomers(sortedCustomers);
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-200">
-                  {customerBills.map((bill) => {
+                  {paginatedCustomerBills.map((bill) => {
                     const billId = getBillId(bill);
                     const pending = getBillPending(bill);
 
@@ -2718,6 +2817,88 @@ setCustomers(sortedCustomers);
                 </tbody>
               </table>
             </div>
+
+            {/* Customer Bills Pagination & Rows Per Page Bar */}
+            {totalCustomerBills > 0 && (
+              <div className="px-4 py-3 border-t border-gray-200 bg-gray-50/70 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-gray-600">
+                <div>
+                  Showing{" "}
+                  <strong className="text-sentinel-dark">
+                    {(customerBillsPage - 1) * customerBillsLimit + 1}
+                  </strong>
+                  –
+                  <strong className="text-sentinel-dark">
+                    {Math.min(
+                      customerBillsPage * customerBillsLimit,
+                      totalCustomerBills
+                    )}
+                  </strong>{" "}
+                  of{" "}
+                  <strong className="text-sentinel-dark">
+                    {totalCustomerBills}
+                  </strong>{" "}
+                  bills
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex items-center gap-1.5">
+                    <label
+                      htmlFor="customer-bills-page-limit"
+                      className="text-gray-500"
+                    >
+                      Rows per page:
+                    </label>
+                    <select
+                      id="customer-bills-page-limit"
+                      value={customerBillsLimit}
+                      onChange={(e) => {
+                        setCustomerBillsLimit(Number(e.target.value));
+                        setCustomerBillsPage(1);
+                      }}
+                      className="rounded-lg border border-gray-300 bg-white px-2 py-1 text-xs font-medium text-sentinel-dark focus:border-sentinel-orange focus:outline-none cursor-pointer"
+                    >
+                      {PAGE_LIMIT_OPTIONS.map((opt) => (
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCustomerBillsPage((p) => Math.max(1, p - 1))
+                      }
+                      disabled={customerBillsPage <= 1}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-xs font-semibold text-sentinel-dark disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                      <span>Previous</span>
+                    </button>
+
+                    <span className="px-2 font-medium text-sentinel-dark">
+                      Page {customerBillsPage} of {totalCustomerBillsPages}
+                    </span>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCustomerBillsPage((p) =>
+                          Math.min(totalCustomerBillsPages, p + 1)
+                        )
+                      }
+                      disabled={customerBillsPage >= totalCustomerBillsPages}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-xs font-semibold text-sentinel-dark disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      <span>Next</span>
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -2781,6 +2962,7 @@ setCustomers(sortedCustomers);
                       <Calendar className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
                       <input
                         type="date"
+                        max={todayDate}
                         required
                         value={newBillForm.bill_date}
                         onChange={(e) =>
@@ -2874,6 +3056,7 @@ setCustomers(sortedCustomers);
                         </label>
                         <input
                           type="date"
+                          max={todayDate}
                           required
                           value={newBillDocDate}
                           onChange={(e) => setNewBillDocDate(e.target.value)}
@@ -2978,7 +3161,7 @@ setCustomers(sortedCustomers);
             type="button"
             onClick={() => {
               setSearchQuery("");
-              fetchCustomers("", 1);
+              fetchCustomers("", 1, pageLimit);
             }}
             className="px-3 py-2 rounded-lg border border-gray-300 bg-white text-sm text-gray-600 hover:bg-gray-50 cursor-pointer"
           >
@@ -3002,7 +3185,7 @@ setCustomers(sortedCustomers);
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-gray-50 border-b border-gray-200 text-[11px] uppercase text-gray-500">
-                  <th className="py-3 px-4">ID</th>
+                  <th className="py-3 px-4">S.No</th>
                   <th className="py-3 px-4">Customer / Department</th>
                   <th className="py-3 px-4">Contact Person</th>
                   <th className="py-3 px-4">Phone</th>
@@ -3012,9 +3195,11 @@ setCustomers(sortedCustomers);
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-200">
-                {customers.map((cust) => (
+                {customers.map((cust, index) => (
                   <tr key={cust.id} className="hover:bg-gray-50">
-                    <td className="py-3 px-4 font-mono text-gray-500">#{cust.id}</td>
+                    <td className="py-3 px-4 font-mono text-gray-500">
+                      {(pagination.page - 1) * pageLimit + index + 1}
+                    </td>
                     <td className="py-3 px-4 font-semibold text-sentinel-dark">
                       {cust.customer_name}
                     </td>
@@ -3050,6 +3235,70 @@ setCustomers(sortedCustomers);
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+
+        {/* Pagination & Rows Per Page Bar */}
+        {!loading && pagination.total > 0 && (
+          <div className="px-4 py-3 border-t border-gray-200 bg-gray-50/70 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-gray-600">
+            <div>
+              Showing{" "}
+              <strong className="text-sentinel-dark">
+                {(pagination.page - 1) * pageLimit + 1}
+              </strong>
+              –
+              <strong className="text-sentinel-dark">
+                {Math.min(pagination.page * pageLimit, pagination.total)}
+              </strong>{" "}
+              of <strong className="text-sentinel-dark">{pagination.total}</strong>{" "}
+              customers
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-1.5">
+                <label htmlFor="customers-page-limit" className="text-gray-500">
+                  Rows per page:
+                </label>
+                <select
+                  id="customers-page-limit"
+                  value={pageLimit}
+                  onChange={handleLimitChange}
+                  className="rounded-lg border border-gray-300 bg-white px-2 py-1 text-xs font-medium text-sentinel-dark focus:border-sentinel-orange focus:outline-none cursor-pointer"
+                >
+                  {PAGE_LIMIT_OPTIONS.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handlePageChange(pagination.page - 1)}
+                  disabled={pagination.page <= 1}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-xs font-semibold text-sentinel-dark disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                  <span>Previous</span>
+                </button>
+
+                <span className="px-2 font-medium text-sentinel-dark">
+                  Page {pagination.page} of {pagination.totalPages}
+                </span>
+
+                <button
+                  type="button"
+                  onClick={() => handlePageChange(pagination.page + 1)}
+                  disabled={pagination.page >= pagination.totalPages}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-xs font-semibold text-sentinel-dark disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <span>Next</span>
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
           </div>
         )}
       </div>

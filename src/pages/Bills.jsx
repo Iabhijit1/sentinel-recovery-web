@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
   Search,
   FilePlus,
@@ -20,6 +21,11 @@ import {
   Plus,
   MapPin,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ArrowLeft,
+  MessageSquare,
+  User,
 } from "lucide-react";
 import {
   billAPI,
@@ -40,13 +46,33 @@ const PAYMENT_MODES = [
   "Bank Transfer",
 ];
 
+const PAGE_LIMIT_OPTIONS = [10, 25, 50, 75, 100];
+
+const getTodayLocalDate = () => {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+};
+
 export default function Bills() {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const todayDate = getTodayLocalDate();
+
   // Bills list & filters
   const [bills, setBills] = useState([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [pagination, setPagination] = useState({ total: 0, page: 1, totalPages: 1 });
+  const [pageLimit, setPageLimit] = useState(10);
+
+  // Selected Bill Details Page state
+  const [selectedBill, setSelectedBill] = useState(null);
+  const [activeBillTab, setActiveBillTab] = useState("payments");
+  const [detailSuccessMsg, setDetailSuccessMsg] = useState("");
 
   // Searchable Customer Dropdown state (Create Bill modal)
   const [customers, setCustomers] = useState([]);
@@ -65,7 +91,7 @@ export default function Bills() {
   const [billForm, setBillForm] = useState({
     customer_id: "",
     bill_number: "",
-    bill_date: new Date().toISOString().split("T")[0],
+    bill_date: todayDate,
     amount: "",
     remarks: "",
   });
@@ -83,13 +109,15 @@ export default function Bills() {
   const [updatingBill, setUpdatingBill] = useState(false);
   const [editBillError, setEditBillError] = useState("");
 
-  // Payments Split Modal state
-  const [paymentBill, setPaymentBill] = useState(null);
-  const [billPayments, setBillPayments] = useState([]);
+  // Payments Tab & Modal state
+  const [payments, setPayments] = useState([]);
   const [loadingPayments, setLoadingPayments] = useState(false);
+  const [paymentError, setPaymentError] = useState("");
+  const [paymentSuccess, setPaymentSuccess] = useState("");
+  const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [editingPayment, setEditingPayment] = useState(null);
   const [paymentForm, setPaymentForm] = useState({
-    payment_date: new Date().toISOString().split("T")[0],
+    payment_date: todayDate,
     amount: "",
     payment_mode: "NEFT",
     bank_name: "",
@@ -97,22 +125,22 @@ export default function Bills() {
     remarks: "",
   });
   const [savingPayment, setSavingPayment] = useState(false);
-  const [paymentError, setPaymentError] = useState("");
-  const [paymentSuccess, setPaymentSuccess] = useState("");
+  const [paymentModalError, setPaymentModalError] = useState("");
 
-  // Visits Split Modal state
-  const [visitBill, setVisitBill] = useState(null);
-  const [billVisits, setBillVisits] = useState([]);
+  // Visits Tab & Modal state
+  const [visits, setVisits] = useState([]);
   const [loadingVisits, setLoadingVisits] = useState(false);
+  const [visitError, setVisitError] = useState("");
+  const [visitSuccess, setVisitSuccess] = useState("");
+  const [showVisitModal, setShowVisitModal] = useState(false);
   const [editingVisit, setEditingVisit] = useState(null);
   const [visitForm, setVisitForm] = useState({
     visitor_person_name: "",
-    visit_date: new Date().toISOString().split("T")[0],
+    visit_date: todayDate,
     remarks: "",
   });
   const [savingVisit, setSavingVisit] = useState(false);
-  const [visitError, setVisitError] = useState("");
-  const [visitSuccess, setVisitSuccess] = useState("");
+  const [visitModalError, setVisitModalError] = useState("");
 
   // Search Payment by Reference / UTR ID Modal state
   const [showRefModal, setShowRefModal] = useState(false);
@@ -122,13 +150,12 @@ export default function Bills() {
   const [searchingRef, setSearchingRef] = useState(false);
   const [refError, setRefError] = useState("");
 
-  // S3 Document Panel state
-  const [selectedBill, setSelectedBill] = useState(null);
+  // S3 Document Tab state
   const [documents, setDocuments] = useState([]);
   const [loadingDocs, setLoadingDocs] = useState(false);
   const [selectedFile, setSelectedFile] = useState(null);
   const [docName, setDocName] = useState("");
-  const [docDate, setDocDate] = useState(new Date().toISOString().split("T")[0]);
+  const [docDate, setDocDate] = useState(todayDate);
   const [uploadingDoc, setUploadingDoc] = useState(false);
   const [docError, setDocError] = useState("");
   const [docSuccess, setDocSuccess] = useState("");
@@ -145,6 +172,12 @@ export default function Bills() {
   const [editDocError, setEditDocError] = useState("");
 
   const hasFetched = useRef(false);
+
+  const scrollToTop = () => {
+    const mainEl = document.querySelector("main");
+    if (mainEl) mainEl.scrollTo({ top: 0, behavior: "instant" });
+    window.scrollTo({ top: 0, behavior: "instant" });
+  };
 
   const round2 = (num) => Math.round((Number(num) + Number.EPSILON) * 100) / 100;
 
@@ -173,9 +206,8 @@ export default function Bills() {
     if (!customer) return "";
     const contactName = (customer.contact_person_name || "").trim();
     return contactName
-  ? `${customer.customer_name} (${contactName})`
-  : customer.customer_name;
-
+      ? `${customer.customer_name} (${contactName})`
+      : customer.customer_name;
   };
 
   const toDateInputValue = (dateVal) => {
@@ -191,19 +223,31 @@ export default function Bills() {
     return `${year}-${month}-${day}`;
   };
 
-  const fetchBills = async (q = searchQuery, status = statusFilter) => {
+  const fetchBills = async (
+    q = searchQuery,
+    status = statusFilter,
+    page = 1,
+    limit = pageLimit
+  ) => {
     setLoading(true);
     try {
-      const params = {};
+      const params = { page, limit };
       if (q.trim()) params.q = q.trim();
       if (status) params.status = status;
 
       const res = await billAPI.search(params);
       const list = res.data.bills || res.data.data || [];
       setBills(list);
-      setPagination(
-        res.data.pagination || { total: list.length, page: 1, totalPages: 1 }
+
+      const apiPag = res.data.pagination || {};
+      const total = Number(apiPag.total ?? list.length);
+      const currentPage = Number(apiPag.page ?? apiPag.currentPage ?? page);
+      const totalPages = Number(
+        apiPag.totalPages ??
+          apiPag.total_pages ??
+          Math.max(1, Math.ceil(total / limit))
       );
+      setPagination({ total, page: currentPage, totalPages });
       setPageError("");
     } catch (err) {
       if (q.trim() || status) {
@@ -238,8 +282,15 @@ export default function Bills() {
   useEffect(() => {
     if (hasFetched.current) return;
     hasFetched.current = true;
-    fetchBills("", "");
+    fetchBills("", "", 1, 10);
   }, []);
+
+  useEffect(() => {
+  const billToOpen = location.state?.openBill;
+  if (!billToOpen) return;
+  openBillDetails(billToOpen);
+  window.history.replaceState({}, "");
+}, [location.state]);
 
   // Debounced live backend search for the Customer dropdown in Create Bill modal
   useEffect(() => {
@@ -267,12 +318,134 @@ export default function Bills() {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
+  // ==================== BILL DETAILS PAGE LOADERS ====================
+  const loadPaymentsForBill = async (billId) => {
+    setPayments([]);
+    setPaymentError("");
+    setLoadingPayments(true);
+
+    try {
+      const res = await paymentAPI.listByBill(billId);
+      setPayments(res.data.payments || res.data.data || []);
+
+      if (res.data?.bill) {
+        setSelectedBill((prev) =>
+          prev && getBillId(prev) === billId
+            ? mergeBillSummary(prev, res.data.bill)
+            : prev
+        );
+        setBills((prev) =>
+          prev.map((b) =>
+            getBillId(b) === billId ? mergeBillSummary(b, res.data.bill) : b
+          )
+        );
+      }
+    } catch (err) {
+      setPaymentError(
+        err.response?.data?.message || "Failed to load payment history."
+      );
+    } finally {
+      setLoadingPayments(false);
+    }
+  };
+
+  const loadVisitsForBill = async (billId) => {
+    setVisits([]);
+    setVisitError("");
+    setLoadingVisits(true);
+
+    try {
+      const res = await visitAPI.listByBill(billId);
+      setVisits(res.data.visits || res.data.data || []);
+    } catch (err) {
+      setVisitError(
+        err.response?.data?.message || "Failed to load visit records."
+      );
+    } finally {
+      setLoadingVisits(false);
+    }
+  };
+
+  const loadDocumentsForBill = async (billId) => {
+    setDocuments([]);
+    setDocError("");
+    setLoadingDocs(true);
+
+    try {
+      const res = await documentAPI.listByBill(billId);
+      setDocuments(res.data.documents || res.data.data || []);
+    } catch (err) {
+      setDocError(
+        err.response?.data?.message || "Failed to load attached documents."
+      );
+    } finally {
+      setLoadingDocs(false);
+    }
+  };
+
+  const openBillDetails = async (bill, initialTab = "payments") => {
+    const billId = getBillId(bill);
+    setSelectedBill(bill);
+    setActiveBillTab(initialTab);
+    setSelectedFile(null);
+    setDocName("");
+    setDocDate(todayDate);
+    setDocError("");
+    setDocSuccess("");
+    setPaymentError("");
+    setPaymentSuccess("");
+    setVisitError("");
+    setVisitSuccess("");
+    setDetailSuccessMsg("");
+    scrollToTop();
+
+    await Promise.all([
+      loadPaymentsForBill(billId),
+      loadVisitsForBill(billId),
+      loadDocumentsForBill(billId),
+    ]);
+  };
+
+  const handleBackToBills = () => {
+    setSelectedBill(null);
+    setActiveBillTab("payments");
+    setDocuments([]);
+    setPayments([]);
+    setVisits([]);
+    setSelectedFile(null);
+    setDocName("");
+    setDocError("");
+    setDocSuccess("");
+    setPaymentError("");
+    setPaymentSuccess("");
+    setVisitError("");
+    setVisitSuccess("");
+    setDetailSuccessMsg("");
+    setEditingDoc(null);
+    setShowPaymentModal(false);
+    setEditingPayment(null);
+    setShowVisitModal(false);
+    setEditingVisit(null);
+    scrollToTop();
+  };
+
+  const handleGoToCustomerBills = () => {
+    if (!selectedBill?.customer_id) return;
+    navigate("/customers", {
+      state: {
+        openCustomerId: selectedBill.customer_id,
+        openCustomerName: selectedBill.customer_name || "",
+      },
+    });
+  };
+
+  // ==================== CREATE BILL HANDLERS ====================
   const openCreateBillModal = () => {
     setModalError("");
     setBillForm({
       customer_id: "",
       bill_number: "",
-      bill_date: new Date().toISOString().split("T")[0],
+      bill_date: todayDate,
       amount: "",
       remarks: "",
     });
@@ -303,12 +476,23 @@ export default function Bills() {
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
-    fetchBills(searchQuery, statusFilter);
+    fetchBills(searchQuery, statusFilter, 1, pageLimit);
   };
 
   const handleStatusChange = (newStatus) => {
     setStatusFilter(newStatus);
-    fetchBills(searchQuery, newStatus);
+    fetchBills(searchQuery, newStatus, 1, pageLimit);
+  };
+
+  const handleLimitChange = (e) => {
+    const newLimit = Number(e.target.value);
+    setPageLimit(newLimit);
+    fetchBills(searchQuery, statusFilter, 1, newLimit);
+  };
+
+  const handlePageChange = (newPage) => {
+    if (newPage < 1 || newPage > pagination.totalPages || loading) return;
+    fetchBills(searchQuery, statusFilter, newPage, pageLimit);
   };
 
   const handleCreateBill = async (e) => {
@@ -344,14 +528,14 @@ export default function Bills() {
       setBillForm({
         customer_id: "",
         bill_number: "",
-        bill_date: new Date().toISOString().split("T")[0],
+        bill_date: todayDate,
         amount: "",
         remarks: "",
       });
       setCustomerSearchTerm("");
       setCustomerDropdownOpen(false);
       setShowCreateModal(false);
-      fetchBills(searchQuery, statusFilter);
+      fetchBills(searchQuery, statusFilter, 1, pageLimit);
     } catch (err) {
       setModalError(
         err.response?.data?.message ||
@@ -362,7 +546,7 @@ export default function Bills() {
     }
   };
 
-  // ==================== EDIT BILL HANDLERS (NO RECEIVED FIELD) ====================
+  // ==================== EDIT BILL HANDLERS ====================
   const openEditBillModal = (bill) => {
     setEditBillError("");
     setEditingBill(bill);
@@ -440,17 +624,35 @@ export default function Bills() {
 
     try {
       const res = await billAPI.update(billId, payload);
-      setSuccessMsg(res.data?.message || "Bill updated successfully!");
-      setEditingBill(null);
-      await fetchBills(searchQuery, statusFilter);
+      const returnedBill = res.data?.bill || {};
+      const computedPending = round2(Math.max(0, parsedAmount - currentReceived));
+      const computedStatus =
+        parsedAmount > 0 && currentReceived >= parsedAmount
+          ? "paid"
+          : currentReceived > 0
+          ? "partially_paid"
+          : "pending";
+
+      const mergedBill = {
+        ...editingBill,
+        ...payload,
+        pending: computedPending,
+        status: computedStatus,
+        ...returnedBill,
+      };
+
+      setBills((prev) =>
+        prev.map((b) => (getBillId(b) === billId ? mergedBill : b))
+      );
 
       if (selectedBill && getBillId(selectedBill) === billId) {
-        setSelectedBill((prev) => ({
-          ...prev,
-          ...payload,
-          ...(res.data?.bill || {}),
-        }));
+        setSelectedBill(mergedBill);
+        setDetailSuccessMsg(res.data?.message || "Bill updated successfully!");
+      } else {
+        setSuccessMsg(res.data?.message || "Bill updated successfully!");
       }
+
+      setEditingBill(null);
     } catch (err) {
       setEditBillError(
         err.response?.data?.message ||
@@ -461,61 +663,23 @@ export default function Bills() {
     }
   };
 
-  // ==================== PAYMENTS SPLIT MODAL HANDLERS ====================
-  const resetPaymentForm = () => {
+  // ==================== PAYMENT ADD / EDIT HANDLERS ====================
+  const openAddPaymentModal = () => {
+    setPaymentModalError("");
     setEditingPayment(null);
     setPaymentForm({
-      payment_date: new Date().toISOString().split("T")[0],
+      payment_date: todayDate,
       amount: "",
       payment_mode: "NEFT",
       bank_name: "",
       payment_reference_id: "",
       remarks: "",
     });
+    setShowPaymentModal(true);
   };
 
-  const fetchBillPayments = async (billId) => {
-    setLoadingPayments(true);
-    setPaymentError("");
-
-    try {
-      const res = await paymentAPI.listByBill(billId);
-      setBillPayments(res.data.payments || res.data.data || []);
-
-      if (res.data?.bill) {
-        setPaymentBill((prev) =>
-          prev && getBillId(prev) === billId
-            ? mergeBillSummary(prev, res.data.bill)
-            : prev
-        );
-        setBills((prev) =>
-          prev.map((b) =>
-            getBillId(b) === billId ? mergeBillSummary(b, res.data.bill) : b
-          )
-        );
-      }
-    } catch (err) {
-      setPaymentError(
-        err.response?.data?.message || "Failed to load payment records."
-      );
-    } finally {
-      setLoadingPayments(false);
-    }
-  };
-
-  const openPaymentsModal = async (bill) => {
-    const billId = getBillId(bill);
-    setPaymentBill(bill);
-    setBillPayments([]);
-    setPaymentError("");
-    setPaymentSuccess("");
-    resetPaymentForm();
-    await fetchBillPayments(billId);
-  };
-
-  const startEditPayment = (payment) => {
-    setPaymentError("");
-    setPaymentSuccess("");
+  const openEditPaymentModal = (payment) => {
+    setPaymentModalError("");
     setEditingPayment(payment);
     setPaymentForm({
       payment_date: toDateInputValue(payment.payment_date),
@@ -528,35 +692,44 @@ export default function Bills() {
       payment_reference_id: payment.payment_reference_id || "",
       remarks: payment.remarks || "",
     });
+    setShowPaymentModal(true);
+  };
+
+  const closePaymentModal = () => {
+    if (savingPayment) return;
+    setShowPaymentModal(false);
+    setEditingPayment(null);
+    setPaymentModalError("");
   };
 
   const handleSavePayment = async (e) => {
     e.preventDefault();
-    if (!paymentBill) return;
+    if (!selectedBill) return;
 
+    setPaymentModalError("");
     setPaymentError("");
     setPaymentSuccess("");
 
-    const billId = getBillId(paymentBill);
+    const billId = getBillId(selectedBill);
     const parsedAmount = parseFloat(paymentForm.amount);
 
     if (!paymentForm.payment_date) {
-      setPaymentError("Payment date is required.");
+      setPaymentModalError("Payment date is required.");
       return;
     }
 
     if (Number.isNaN(parsedAmount) || parsedAmount <= 0) {
-      setPaymentError("Payment amount must be greater than zero.");
+      setPaymentModalError("Payment amount must be greater than zero.");
       return;
     }
 
-    const currentPending = getBillPending(paymentBill);
+    const currentPending = getBillPending(selectedBill);
     const maxAllowed = editingPayment
       ? round2(currentPending + Number(editingPayment.amount || 0))
       : currentPending;
 
     if (round2(parsedAmount) > maxAllowed) {
-      setPaymentError(
+      setPaymentModalError(
         `Payment amount cannot exceed the remaining balance (${formatCurrency(
           maxAllowed
         )}).`
@@ -599,7 +772,7 @@ export default function Bills() {
       }
 
       if (res.data?.bill) {
-        setPaymentBill((prev) => mergeBillSummary(prev, res.data.bill));
+        setSelectedBill((prev) => mergeBillSummary(prev, res.data.bill));
         setBills((prev) =>
           prev.map((b) =>
             getBillId(b) === billId ? mergeBillSummary(b, res.data.bill) : b
@@ -608,87 +781,73 @@ export default function Bills() {
       }
 
       const wasEdit = Boolean(editingPayment);
-      resetPaymentForm();
-      await fetchBillPayments(billId);
+      setShowPaymentModal(false);
+      setEditingPayment(null);
+      setActiveBillTab("payments");
+      await loadPaymentsForBill(billId);
       setPaymentSuccess(
         res.data?.message ||
           (wasEdit ? "Payment updated successfully!" : "Payment added successfully!")
       );
     } catch (err) {
-      setPaymentError(
+      setPaymentModalError(
         err.response?.data?.message ||
-          "Unable to save payment. Please check the entered values."
+          "Unable to save payment. Please verify the details and try again."
       );
     } finally {
       setSavingPayment(false);
     }
   };
 
-  // ==================== VISITS SPLIT MODAL HANDLERS ====================
-  const resetVisitForm = () => {
+  // ==================== BILL VISIT ADD / EDIT HANDLERS ====================
+  const openAddVisitModal = () => {
+    setVisitModalError("");
     setEditingVisit(null);
     setVisitForm({
       visitor_person_name: "",
-      visit_date: new Date().toISOString().split("T")[0],
+      visit_date: todayDate,
       remarks: "",
     });
+    setShowVisitModal(true);
   };
 
-  const fetchBillVisits = async (billId) => {
-    setLoadingVisits(true);
-    setVisitError("");
-
-    try {
-      const res = await visitAPI.listByBill(billId);
-      setBillVisits(res.data.visits || res.data.data || []);
-    } catch (err) {
-      setVisitError(
-        err.response?.data?.message || "Failed to load visit records."
-      );
-    } finally {
-      setLoadingVisits(false);
-    }
-  };
-
-  const openVisitsModal = async (bill) => {
-    const billId = getBillId(bill);
-    setVisitBill(bill);
-    setBillVisits([]);
-    setVisitError("");
-    setVisitSuccess("");
-    resetVisitForm();
-    await fetchBillVisits(billId);
-  };
-
-  const startEditVisit = (visit) => {
-    setVisitError("");
-    setVisitSuccess("");
+  const openEditVisitModal = (visit) => {
+    setVisitModalError("");
     setEditingVisit(visit);
     setVisitForm({
       visitor_person_name: visit.visitor_person_name || "",
       visit_date: toDateInputValue(visit.visit_date),
       remarks: visit.remarks || "",
     });
+    setShowVisitModal(true);
+  };
+
+  const closeVisitModal = () => {
+    if (savingVisit) return;
+    setShowVisitModal(false);
+    setEditingVisit(null);
+    setVisitModalError("");
   };
 
   const handleSaveVisit = async (e) => {
     e.preventDefault();
-    if (!visitBill) return;
+    if (!selectedBill) return;
 
+    setVisitModalError("");
     setVisitError("");
     setVisitSuccess("");
 
-    const billId = getBillId(visitBill);
+    const billId = getBillId(selectedBill);
     const trimmedName = visitForm.visitor_person_name.trim();
     const trimmedRemarks = visitForm.remarks.trim();
 
     if (!trimmedName) {
-      setVisitError("Visitor Name is required.");
+      setVisitModalError("Visitor Name is required.");
       return;
     }
 
     if (!visitForm.visit_date) {
-      setVisitError("Visit Date is required.");
+      setVisitModalError("Visit Date is required.");
       return;
     }
 
@@ -713,7 +872,7 @@ export default function Bills() {
         }
 
         if (Object.keys(payload).length === 0) {
-          setVisitError(
+          setVisitModalError(
             "No changes detected. Modify at least one field to save."
           );
           setSavingVisit(false);
@@ -733,8 +892,10 @@ export default function Bills() {
       }
 
       const wasEdit = Boolean(editingVisit);
-      resetVisitForm();
-      await fetchBillVisits(billId);
+      setShowVisitModal(false);
+      setEditingVisit(null);
+      setActiveBillTab("visits");
+      await loadVisitsForBill(billId);
       setVisitSuccess(
         res.data?.message ||
           (wasEdit
@@ -742,9 +903,9 @@ export default function Bills() {
             : "Visit record created successfully!")
       );
     } catch (err) {
-      setVisitError(
+      setVisitModalError(
         err.response?.data?.message ||
-          "Unable to save visit record. Please check the entered values."
+          "Unable to save visit record. Please verify all fields."
       );
     } finally {
       setSavingVisit(false);
@@ -793,29 +954,6 @@ export default function Bills() {
   };
 
   // ==================== S3 DOCUMENTS HANDLERS ====================
-  const openDocumentDrawer = async (bill) => {
-    const billId = getBillId(bill);
-    setSelectedBill(bill);
-    setDocuments([]);
-    setSelectedFile(null);
-    setDocName("");
-    setDocDate(new Date().toISOString().split("T")[0]);
-    setDocError("");
-    setDocSuccess("");
-    setLoadingDocs(true);
-
-    try {
-      const res = await documentAPI.listByBill(billId);
-      setDocuments(res.data.documents || res.data.data || []);
-    } catch (err) {
-      setDocError(
-        err.response?.data?.message || "Failed to load attached documents."
-      );
-    } finally {
-      setLoadingDocs(false);
-    }
-  };
-
   const handleUploadDocument = async (e) => {
     e.preventDefault();
     if (!selectedFile || !selectedBill || !docName.trim() || !docDate) return;
@@ -836,7 +974,7 @@ export default function Bills() {
       setSelectedFile(null);
       setDocName("");
 
-      const fileInput = document.getElementById("s3-doc-input");
+      const fileInput = document.getElementById("bills-s3-doc-input");
       if (fileInput) fileInput.value = "";
 
       const listRes = await documentAPI.listByBill(billId);
@@ -960,9 +1098,9 @@ export default function Bills() {
   };
 
   const getStatusBadge = (bill) => {
-    const amount = Number(bill.amount || 0);
-    const received = Number(bill.received || 0);
-    const status = (bill.status || "").toLowerCase();
+    const amount = Number(bill?.amount || 0);
+    const received = Number(bill?.received || 0);
+    const status = (bill?.status || "").toLowerCase();
 
     if (status === "paid" || (amount > 0 && received >= amount)) {
       return (
@@ -978,7 +1116,7 @@ export default function Bills() {
     ) {
       return (
         <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-medium">
-          Partial
+          Partially Paid
         </span>
       );
     }
@@ -989,11 +1127,1197 @@ export default function Bills() {
     );
   };
 
-  const paymentBillPending = getBillPending(paymentBill);
-  const paymentModalMaxAllowed = editingPayment
-    ? round2(paymentBillPending + Number(editingPayment.amount || 0))
-    : paymentBillPending;
+  // ==================== SHARED EDIT BILL MODAL ====================
+  const renderEditBillModal = () => {
+    if (!editingBill) return null;
 
+    return (
+      <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+        <div className="bg-white rounded-xl border border-gray-200 shadow-lg max-w-md w-full p-6">
+          <div className="flex items-center justify-between border-b border-gray-200 pb-3 mb-4">
+            <div>
+              <h3 className="text-base font-bold text-sentinel-dark">
+                Edit Bill • {editingBill.bill_number}
+              </h3>
+              <p className="text-[11px] text-gray-500 mt-0.5">
+                Payments received are managed separately under the Payments tab.
+              </p>
+            </div>
+            <button
+              onClick={() => setEditingBill(null)}
+              className="text-gray-400 hover:text-gray-600 cursor-pointer"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+
+          {editBillError && (
+            <div className="mb-4 p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{editBillError}</span>
+            </div>
+          )}
+
+          <form onSubmit={handleUpdateBill} className="space-y-4">
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-sentinel-dark">
+                  Bill Number *
+                </label>
+                <div className="mt-1 relative">
+                  <FileText className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                  <input
+                    type="text"
+                    required
+                    value={editBillForm.bill_number}
+                    onChange={(e) =>
+                      setEditBillForm({
+                        ...editBillForm,
+                        bill_number: e.target.value,
+                      })
+                    }
+                    className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-sentinel-dark">
+                  Bill Date *
+                </label>
+                <div className="mt-1 relative">
+                  <Calendar className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                  <input
+                    type="date"
+                    max={todayDate}
+                    required
+                    value={editBillForm.bill_date}
+                    onChange={(e) =>
+                      setEditBillForm({
+                        ...editBillForm,
+                        bill_date: e.target.value,
+                      })
+                    }
+                    className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-sentinel-dark">
+                Total Amount (₹) *
+              </label>
+              <div className="mt-1 relative">
+                <IndianRupee className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  required
+                  value={editBillForm.amount}
+                  onChange={(e) =>
+                    setEditBillForm({ ...editBillForm, amount: e.target.value })
+                  }
+                  className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                />
+              </div>
+              <p className="text-[11px] text-gray-500 mt-1">
+                Received so far:{" "}
+                <span className="font-mono font-semibold text-green-700">
+                  {formatCurrency(editingBill.received)}
+                </span>
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-sentinel-dark">
+                Remarks / Release Order Note
+              </label>
+              <textarea
+                rows={2}
+                value={editBillForm.remarks}
+                onChange={(e) =>
+                  setEditBillForm({ ...editBillForm, remarks: e.target.value })
+                }
+                placeholder="Optional RO number, edition details, or follow-up notes..."
+                className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingBill(null)}
+                className="px-4 py-2 rounded-lg border border-gray-300 text-xs font-medium text-gray-700 hover:bg-gray-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={updatingBill}
+                className="px-4 py-2 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+              >
+                {updatingBill ? "Updating..." : "Save Changes"}
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    );
+  };
+
+  // ==================== 2ND PAGE: DEDICATED BILL DETAILS WITH TABS (PAYMENTS | VISITS | DOCUMENTS) ====================
+  if (selectedBill) {
+    const remainingPending = getBillPending(selectedBill);
+    const maxEditableAmount = editingPayment
+      ? round2(remainingPending + Number(editingPayment.amount || 0))
+      : remainingPending;
+
+    const billTabs = [
+      {
+        id: "payments",
+        label: "Payments",
+        count: payments.length,
+        icon: CreditCard,
+      },
+      {
+        id: "visits",
+        label: "Visits",
+        count: visits.length,
+        icon: MapPin,
+      },
+      {
+        id: "documents",
+        label: "Documents",
+        count: documents.length,
+        icon: Paperclip,
+      },
+    ];
+
+    return (
+      <div className="space-y-6">
+        {/* Breadcrumb Trail */}
+        <nav className="flex items-center gap-1.5 text-xs text-gray-500 flex-wrap">
+          <button
+            type="button"
+            onClick={handleBackToBills}
+            className="hover:text-sentinel-orange transition cursor-pointer"
+          >
+            Bills & Documents
+          </button>
+          <ChevronRight className="h-3.5 w-3.5 text-gray-400" />
+          <span className="font-semibold text-sentinel-dark font-mono">
+            {selectedBill.bill_number}
+          </span>
+        </nav>
+
+        {/* Top Back Header */}
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={handleBackToBills}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-xs font-semibold text-sentinel-dark transition cursor-pointer"
+            >
+              <ArrowLeft className="h-4 w-4" />
+              <span>Back to Bills</span>
+            </button>
+            <div>
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <h1 className="text-xl font-bold text-sentinel-dark">
+                  Bill Details • {selectedBill.bill_number}
+                </h1>
+                {getStatusBadge(selectedBill)}
+              </div>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Bill ID #{getBillId(selectedBill)} •{" "}
+                {selectedBill.customer_name || `Customer #${selectedBill.customer_id}`}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+            {selectedBill.customer_id && (
+              <button
+                type="button"
+                onClick={handleGoToCustomerBills}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-sentinel-orange/40 bg-orange-50 hover:bg-orange-100 text-xs font-semibold text-sentinel-dark transition cursor-pointer"
+              >
+                <Building2 className="h-3.5 w-3.5 text-sentinel-orange" />
+                <span>Customer Bills</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => openEditBillModal(selectedBill)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-xs font-semibold text-sentinel-dark transition cursor-pointer"
+            >
+              <Pencil className="h-3.5 w-3.5 text-sentinel-orange" />
+              <span>Edit Bill</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={openAddVisitModal}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-xs font-semibold text-sentinel-dark transition cursor-pointer"
+            >
+              <MapPin className="h-3.5 w-3.5 text-sentinel-orange" />
+              <span>Log Visit</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={openAddPaymentModal}
+              disabled={remainingPending <= 0}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>{remainingPending <= 0 ? "Fully Paid" : "Add Payment"}</span>
+            </button>
+          </div>
+        </div>
+
+        {detailSuccessMsg && (
+          <div className="p-3 rounded-lg bg-green-50 border border-green-300 flex items-center justify-between text-xs text-green-800">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <span>{detailSuccessMsg}</span>
+            </div>
+            <button
+              onClick={() => setDetailSuccessMsg("")}
+              className="cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+
+        {/* Main Bill Summary Card (Pinned Above Tabs) */}
+        <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6 space-y-5">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="p-3.5 rounded-lg bg-gray-50 border border-gray-200">
+              <div className="flex items-center gap-1.5 text-[11px] text-gray-500">
+                <IndianRupee className="h-3.5 w-3.5" />
+                <span>Total Amount</span>
+              </div>
+              <div className="mt-1 text-sm font-bold font-mono text-sentinel-dark">
+                {formatCurrency(selectedBill.amount)}
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-lg bg-green-50 border border-green-200">
+              <div className="flex items-center gap-1.5 text-[11px] text-green-700">
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                <span>Received</span>
+              </div>
+              <div className="mt-1 text-sm font-bold font-mono text-green-800">
+                {formatCurrency(selectedBill.received)}
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-lg bg-red-50 border border-red-200">
+              <div className="flex items-center gap-1.5 text-[11px] text-red-700">
+                <AlertCircle className="h-3.5 w-3.5" />
+                <span>Pending Due</span>
+              </div>
+              <div className="mt-1 text-sm font-bold font-mono text-red-800">
+                {formatCurrency(remainingPending)}
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-lg bg-gray-50 border border-gray-200">
+              <div className="flex items-center gap-1.5 text-[11px] text-gray-500">
+                <Calendar className="h-3.5 w-3.5" />
+                <span>Bill Date</span>
+              </div>
+              <div className="mt-1 text-sm font-bold text-sentinel-dark">
+                {selectedBill.bill_date
+                  ? new Date(selectedBill.bill_date).toLocaleDateString("en-IN")
+                  : "—"}
+              </div>
+            </div>
+          </div>
+
+          <div className="p-3.5 rounded-lg bg-amber-50/60 border border-amber-200">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-900 mb-1">
+              <MessageSquare className="h-3.5 w-3.5" />
+              <span>Remarks / Release Order Note</span>
+            </div>
+            <p className="text-xs text-gray-800 whitespace-pre-wrap">
+              {selectedBill.remarks ||
+                selectedBill.remark ||
+                "No remarks recorded for this bill."}
+            </p>
+          </div>
+        </div>
+
+        {/* ==================== TABBED WORKSPACE (PAYMENTS | VISITS | DOCUMENTS) ==================== */}
+        <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
+          <div className="px-4 sm:px-6 border-b border-gray-200 bg-gray-50/60 flex items-center gap-1 sm:gap-2 overflow-x-auto">
+            {billTabs.map(({ id, label, count, icon: Icon }) => {
+              const isActive = activeBillTab === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setActiveBillTab(id)}
+                  className={`inline-flex items-center gap-2 px-3.5 py-3.5 text-xs font-semibold border-b-2 whitespace-nowrap transition cursor-pointer ${
+                    isActive
+                      ? "border-sentinel-orange text-sentinel-dark bg-white"
+                      : "border-transparent text-gray-500 hover:text-sentinel-dark hover:bg-gray-100/70"
+                  }`}
+                >
+                  <Icon
+                    className={`h-4 w-4 ${
+                      isActive ? "text-sentinel-orange" : "text-gray-400"
+                    }`}
+                  />
+                  <span>{label}</span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      isActive
+                        ? "bg-orange-100 text-sentinel-orange"
+                        : "bg-gray-200/80 text-gray-600"
+                    }`}
+                  >
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* TAB 1: PAYMENTS */}
+          {activeBillTab === "payments" && (
+            <div className="p-6 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div>
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-gray-700">
+                    Payment History ({payments.length})
+                  </h2>
+                  <p className="text-[11px] text-gray-500 mt-0.5">
+                    Every recorded installment automatically recalculates bill received,
+                    pending due, and payment status.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={openAddPaymentModal}
+                  disabled={remainingPending <= 0}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer self-start sm:self-auto"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>
+                    {remainingPending <= 0 ? "Bill Fully Paid" : "Record Payment"}
+                  </span>
+                </button>
+              </div>
+
+              {paymentSuccess && (
+                <div className="p-3 rounded-lg bg-green-50 border border-green-300 flex items-center justify-between text-xs text-green-800">
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                    <span>{paymentSuccess}</span>
+                  </div>
+                  <button
+                    onClick={() => setPaymentSuccess("")}
+                    className="cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              )}
+
+              {paymentError && (
+                <div className="p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{paymentError}</span>
+                </div>
+              )}
+
+              {loadingPayments ? (
+                <div className="py-10 flex items-center justify-center gap-2 text-xs text-gray-500">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>Loading payment records...</span>
+                </div>
+              ) : payments.length === 0 ? (
+                <div className="py-10 text-center text-xs text-gray-500 border border-dashed border-gray-300 rounded-lg bg-gray-50/50">
+                  No payments recorded for this bill yet.
+                </div>
+              ) : (
+                <div className="overflow-x-auto border border-gray-200 rounded-lg">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-gray-50 border-b border-gray-200 text-[11px] uppercase text-gray-500">
+                        <th className="py-2.5 px-3.5">Payment Date</th>
+                        <th className="py-2.5 px-3.5 text-right">Amount</th>
+                        <th className="py-2.5 px-3.5">Mode</th>
+                        <th className="py-2.5 px-3.5">Bank</th>
+                        <th className="py-2.5 px-3.5">Reference / UTR ID</th>
+                        <th className="py-2.5 px-3.5">Remarks</th>
+                        <th className="py-2.5 px-3.5 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-200">
+                      {payments.map((payment) => (
+                        <tr key={payment.id} className="hover:bg-gray-50">
+                          <td className="py-2.5 px-3.5 whitespace-nowrap text-gray-700">
+                            {payment.payment_date
+                              ? new Date(payment.payment_date).toLocaleDateString(
+                                  "en-IN"
+                                )
+                              : "—"}
+                          </td>
+                          <td className="py-2.5 px-3.5 text-right font-mono font-semibold text-green-700 whitespace-nowrap">
+                            {formatCurrency(payment.amount)}
+                          </td>
+                          <td className="py-2.5 px-3.5 whitespace-nowrap">
+                            {payment.payment_mode ? (
+                              <span className="px-2 py-0.5 rounded-full bg-gray-100 text-sentinel-dark text-[11px] font-medium">
+                                {payment.payment_mode}
+                              </span>
+                            ) : (
+                              "—"
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3.5 text-gray-600">
+                            {payment.bank_name || "—"}
+                          </td>
+                          <td className="py-2.5 px-3.5 font-mono text-gray-700 whitespace-nowrap">
+                            {payment.payment_reference_id || "—"}
+                          </td>
+                          <td
+                            className="py-2.5 px-3.5 text-gray-600 max-w-xs truncate"
+                            title={payment.remarks || ""}
+                          >
+                            {payment.remarks || "—"}
+                          </td>
+                          <td className="py-2.5 px-3.5 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => openEditPaymentModal(payment)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-[11px] font-semibold text-sentinel-dark transition cursor-pointer"
+                            >
+                              <Pencil className="h-3 w-3 text-sentinel-orange" />
+                              <span>Edit</span>
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 2: VISITS */}
+          {activeBillTab === "visits" && (
+            <div className="p-6 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div>
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-gray-700">
+                    Follow-up Visit Log ({visits.length})
+                  </h2>
+                  <p className="text-[11px] text-gray-500 mt-0.5">
+                    Track office or client visits made for bill follow-up and recovery.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={openAddVisitModal}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold transition cursor-pointer self-start sm:self-auto"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Log Visit</span>
+                </button>
+              </div>
+
+              {visitSuccess && (
+                <div className="p-3 rounded-lg bg-green-50 border border-green-300 flex items-center justify-between text-xs text-green-800">
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                    <span>{visitSuccess}</span>
+                  </div>
+                  <button
+                    onClick={() => setVisitSuccess("")}
+                    className="cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              )}
+
+              {visitError && (
+                <div className="p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{visitError}</span>
+                </div>
+              )}
+
+              {loadingVisits ? (
+                <div className="py-10 flex items-center justify-center gap-2 text-xs text-gray-500">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>Loading visit records...</span>
+                </div>
+              ) : visits.length === 0 ? (
+                <div className="py-10 text-center text-xs text-gray-500 border border-dashed border-gray-300 rounded-lg bg-gray-50/50">
+                  No visits logged for this bill yet. Click <strong>Log Visit</strong>{" "}
+                  to record a follow-up visit.
+                </div>
+              ) : (
+                <div className="overflow-x-auto border border-gray-200 rounded-lg">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-gray-50 border-b border-gray-200 text-[11px] uppercase text-gray-500">
+                        <th className="py-2.5 px-3.5">Visit Date</th>
+                        <th className="py-2.5 px-3.5">Visitor Name</th>
+                        <th className="py-2.5 px-3.5">Remarks</th>
+                        <th className="py-2.5 px-3.5">Last Updated</th>
+                        <th className="py-2.5 px-3.5 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-200">
+                      {visits.map((visit) => (
+                        <tr key={visit.id} className="hover:bg-gray-50">
+                          <td className="py-2.5 px-3.5 whitespace-nowrap font-medium text-sentinel-dark">
+                            {visit.visit_date
+                              ? new Date(visit.visit_date).toLocaleDateString("en-IN")
+                              : "—"}
+                          </td>
+                          <td className="py-2.5 px-3.5 font-semibold text-sentinel-dark whitespace-nowrap">
+                            {visit.visitor_person_name}
+                          </td>
+                          <td className="py-2.5 px-3.5 text-gray-600 max-w-md whitespace-pre-wrap">
+                            {visit.remarks || "—"}
+                          </td>
+                          <td className="py-2.5 px-3.5 text-[11px] text-gray-400 whitespace-nowrap">
+                            {visit.updated_at
+                              ? new Date(visit.updated_at).toLocaleString("en-IN")
+                              : visit.created_at
+                              ? new Date(visit.created_at).toLocaleString("en-IN")
+                              : "—"}
+                          </td>
+                          <td className="py-2.5 px-3.5 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => openEditVisitModal(visit)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-[11px] font-semibold text-sentinel-dark transition cursor-pointer"
+                            >
+                              <Pencil className="h-3 w-3 text-sentinel-orange" />
+                              <span>Edit</span>
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 3: S3 DOCUMENTS */}
+          {activeBillTab === "documents" && (
+            <div className="p-6">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                <div className="lg:col-span-7 p-4 rounded-xl bg-gray-50/70 border border-gray-200 flex flex-col">
+                  <div className="flex items-center justify-between mb-3">
+                    <h4 className="text-xs font-bold uppercase tracking-wider text-gray-600">
+                      Attached Files ({documents.length})
+                    </h4>
+                  </div>
+
+                  {loadingDocs ? (
+                    <div className="py-10 flex items-center justify-center gap-2 text-xs text-gray-500">
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <span>Loading S3 documents...</span>
+                    </div>
+                  ) : documents.length === 0 ? (
+                    <div className="py-10 text-center text-xs text-gray-500 border border-dashed border-gray-300 rounded-lg bg-white">
+                      No files uploaded for this bill yet.
+                    </div>
+                  ) : (
+                    <ul className="space-y-2 max-h-96 overflow-y-auto pr-1">
+                      {documents.map((doc) => {
+                        const docId = doc.document_id || doc.id;
+                        return (
+                          <li
+                            key={docId}
+                            className="p-3 rounded-lg border border-gray-200 bg-white flex items-center justify-between gap-3 hover:border-sentinel-orange/50 transition"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <FileText className="h-4 w-4 text-sentinel-orange shrink-0" />
+                              <div className="min-w-0">
+                                <div className="text-xs font-semibold text-sentinel-dark truncate">
+                                  {doc.document_name ||
+                                    doc.file_name ||
+                                    doc.original_name ||
+                                    `Document #${docId}`}
+                                </div>
+                                <div className="text-[11px] text-gray-400">
+                                  {doc.document_date
+                                    ? new Date(doc.document_date).toLocaleDateString(
+                                        "en-IN"
+                                      )
+                                    : doc.created_at
+                                    ? new Date(doc.created_at).toLocaleDateString(
+                                        "en-IN"
+                                      )
+                                    : "Stored in AWS S3"}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => openEditDocModal(doc)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-xs font-medium text-sentinel-dark cursor-pointer"
+                              >
+                                <Pencil className="h-3 w-3 text-sentinel-orange" />
+                                <span>Edit</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => handleViewDocument(doc)}
+                                disabled={openingDocId === docId}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sentinel-dark text-white text-xs font-medium hover:bg-gray-800 disabled:opacity-50 cursor-pointer"
+                              >
+                                <span>
+                                  {openingDocId === docId ? "Opening..." : "View"}
+                                </span>
+                                <ExternalLink className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+
+                <div className="lg:col-span-5 space-y-3">
+                  <form
+                    onSubmit={handleUploadDocument}
+                    className="p-4 rounded-xl bg-gray-50 border border-dashed border-gray-300 space-y-3"
+                  >
+                    <div className="text-xs font-bold text-sentinel-dark">
+                      Upload Invoice, Release Order, or Tear Sheet
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-medium text-gray-700 mb-1">
+                        Document Name *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={docName}
+                        onChange={(e) => setDocName(e.target.value)}
+                        placeholder="e.g. Release Order / Tear Sheet"
+                        className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-medium text-gray-700 mb-1">
+                        Document Date *
+                      </label>
+                      <input
+                        type="date"
+                        max={todayDate}
+                        required
+                        value={docDate}
+                        onChange={(e) => setDocDate(e.target.value)}
+                        className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-medium text-gray-700 mb-1">
+                        Select File (PDF / Image) *
+                      </label>
+                      <input
+                        id="bills-s3-doc-input"
+                        type="file"
+                        required
+                        accept=".pdf,.png,.jpg,.jpeg,.webp"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0] || null;
+                          setSelectedFile(file);
+                          if (file && !docName) {
+                            setDocName(file.name.replace(/\.[^/.]+$/, ""));
+                          }
+                        }}
+                        className="block w-full text-xs text-gray-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sentinel-dark file:text-white hover:file:bg-gray-800 cursor-pointer"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={
+                        !selectedFile || !docName.trim() || !docDate || uploadingDoc
+                      }
+                      className="w-full py-2.5 px-4 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                    >
+                      {uploadingDoc ? (
+                        <>
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                          <span>Uploading to AWS S3...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Upload className="h-4 w-4" />
+                          <span>Upload Document</span>
+                        </>
+                      )}
+                    </button>
+                  </form>
+
+                  {docSuccess && (
+                    <div className="p-3 rounded-lg bg-green-50 border border-green-300 flex items-center gap-2 text-xs text-green-800">
+                      <CheckCircle2 className="h-4 w-4 shrink-0" />
+                      <span>{docSuccess}</span>
+                    </div>
+                  )}
+
+                  {docError && (
+                    <div className="p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
+                      <AlertCircle className="h-4 w-4 shrink-0" />
+                      <span>{docError}</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* ADD / EDIT PAYMENT MODAL */}
+        {showPaymentModal && (
+          <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+            <div className="bg-white rounded-xl border border-gray-200 shadow-lg max-w-md w-full p-6 max-h-[90vh] overflow-y-auto">
+              <div className="flex items-center justify-between border-b border-gray-200 pb-3 mb-4">
+                <div>
+                  <h3 className="text-base font-bold text-sentinel-dark">
+                    {editingPayment
+                      ? `Edit Payment #${editingPayment.id}`
+                      : `Add Payment • ${selectedBill.bill_number}`}
+                  </h3>
+                  <p className="text-[11px] text-gray-500 mt-0.5">
+                    Max allowed amount:{" "}
+                    <span className="font-mono font-semibold text-sentinel-dark">
+                      {formatCurrency(maxEditableAmount)}
+                    </span>
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={closePaymentModal}
+                  disabled={savingPayment}
+                  className="text-gray-400 hover:text-gray-600 cursor-pointer"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              {paymentModalError && (
+                <div className="mb-4 p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{paymentModalError}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleSavePayment} className="space-y-4">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-sentinel-dark">
+                      Payment Date *
+                    </label>
+                    <div className="mt-1 relative">
+                      <Calendar className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                      <input
+                        type="date"
+                        max={todayDate}
+                        required
+                        value={paymentForm.payment_date}
+                        onChange={(e) =>
+                          setPaymentForm({
+                            ...paymentForm,
+                            payment_date: e.target.value,
+                          })
+                        }
+                        className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-sentinel-dark">
+                      Amount (₹) *
+                    </label>
+                    <div className="mt-1 relative">
+                      <IndianRupee className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        max={maxEditableAmount > 0 ? maxEditableAmount : undefined}
+                        required
+                        value={paymentForm.amount}
+                        onChange={(e) =>
+                          setPaymentForm({ ...paymentForm, amount: e.target.value })
+                        }
+                        placeholder="15000"
+                        className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-sentinel-dark">
+                      Payment Mode
+                    </label>
+                    <select
+                      value={paymentForm.payment_mode}
+                      onChange={(e) =>
+                        setPaymentForm({
+                          ...paymentForm,
+                          payment_mode: e.target.value,
+                        })
+                      }
+                      className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                    >
+                      <option value="">Select mode (optional)</option>
+                      {PAYMENT_MODES.map((mode) => (
+                        <option key={mode} value={mode}>
+                          {mode}
+                        </option>
+                      ))}
+                      {paymentForm.payment_mode &&
+                        !PAYMENT_MODES.includes(paymentForm.payment_mode) && (
+                          <option value={paymentForm.payment_mode}>
+                            {paymentForm.payment_mode}
+                          </option>
+                        )}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-sentinel-dark">
+                      Bank Name
+                    </label>
+                    <div className="mt-1 relative">
+                      <Landmark className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                      <input
+                        type="text"
+                        value={paymentForm.bank_name}
+                        onChange={(e) =>
+                          setPaymentForm({
+                            ...paymentForm,
+                            bank_name: e.target.value,
+                          })
+                        }
+                        placeholder="e.g. State Bank of India"
+                        className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-sentinel-dark">
+                    Payment Reference / UTR ID
+                  </label>
+                  <div className="mt-1 relative">
+                    <Hash className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                    <input
+                      type="text"
+                      value={paymentForm.payment_reference_id}
+                      onChange={(e) =>
+                        setPaymentForm({
+                          ...paymentForm,
+                          payment_reference_id: e.target.value,
+                        })
+                      }
+                      placeholder="e.g. NEFT202612190001"
+                      className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-sentinel-dark">
+                    Remarks
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={paymentForm.remarks}
+                    onChange={(e) =>
+                      setPaymentForm({ ...paymentForm, remarks: e.target.value })
+                    }
+                    placeholder="Optional payment note or installment description..."
+                    className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                  />
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={closePaymentModal}
+                    disabled={savingPayment}
+                    className="px-4 py-2 rounded-lg border border-gray-300 text-xs font-medium text-gray-700 hover:bg-gray-50 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingPayment}
+                    className="px-4 py-2 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                  >
+                    {savingPayment
+                      ? "Saving..."
+                      : editingPayment
+                      ? "Update Payment"
+                      : "Save Payment"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* ADD / EDIT VISIT MODAL */}
+        {showVisitModal && (
+          <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+            <div className="bg-white rounded-xl border border-gray-200 shadow-lg max-w-md w-full p-6">
+              <div className="flex items-center justify-between border-b border-gray-200 pb-3 mb-4">
+                <div>
+                  <h3 className="text-base font-bold text-sentinel-dark">
+                    {editingVisit
+                      ? `Edit Visit #${editingVisit.id}`
+                      : `Log Visit • ${selectedBill.bill_number}`}
+                  </h3>
+                  <p className="text-[11px] text-gray-500 mt-0.5">
+                    Record office or client visits related to this bill.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeVisitModal}
+                  disabled={savingVisit}
+                  className="text-gray-400 hover:text-gray-600 cursor-pointer"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              {visitModalError && (
+                <div className="mb-4 p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{visitModalError}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleSaveVisit} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-medium text-sentinel-dark">
+                    Visitor Name *
+                  </label>
+                  <div className="mt-1 relative">
+                    <User className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                    <input
+                      type="text"
+                      required
+                      value={visitForm.visitor_person_name}
+                      onChange={(e) =>
+                        setVisitForm({
+                          ...visitForm,
+                          visitor_person_name: e.target.value,
+                        })
+                      }
+                      placeholder="e.g. Rahul Sharma"
+                      className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-sentinel-dark">
+                    Visit Date *
+                  </label>
+                  <div className="mt-1 relative">
+                    <Calendar className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                    <input
+                      type="date"
+                      max={todayDate}
+                      required
+                      value={visitForm.visit_date}
+                      onChange={(e) =>
+                        setVisitForm({ ...visitForm, visit_date: e.target.value })
+                      }
+                      className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-sentinel-dark">
+                    Visit Remarks
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={visitForm.remarks}
+                    onChange={(e) =>
+                      setVisitForm({ ...visitForm, remarks: e.target.value })
+                    }
+                    placeholder="e.g. Met accounts officer regarding pending payment; promised release next week."
+                    className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                  />
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={closeVisitModal}
+                    disabled={savingVisit}
+                    className="px-4 py-2 rounded-lg border border-gray-300 text-xs font-medium text-gray-700 hover:bg-gray-50 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingVisit}
+                    className="px-4 py-2 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                  >
+                    {savingVisit
+                      ? "Saving..."
+                      : editingVisit
+                      ? "Update Visit"
+                      : "Save Visit"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* EDIT S3 DOCUMENT MODAL */}
+        {editingDoc && (
+          <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-60">
+            <div className="bg-white rounded-xl border border-gray-200 shadow-lg max-w-md w-full p-6">
+              <div className="flex items-center justify-between border-b border-gray-200 pb-3 mb-4">
+                <div>
+                  <h3 className="text-base font-bold text-sentinel-dark">
+                    Edit S3 Document
+                  </h3>
+                  <p className="text-[11px] text-gray-500 mt-0.5">
+                    Update metadata or optionally replace the file in AWS S3.
+                  </p>
+                </div>
+                <button
+                  onClick={() => setEditingDoc(null)}
+                  className="text-gray-400 hover:text-gray-600 cursor-pointer"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              {editDocError && (
+                <div className="mb-4 p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{editDocError}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleUpdateDocument} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-medium text-sentinel-dark mb-1">
+                    Document Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={editDocForm.document_name}
+                    onChange={(e) =>
+                      setEditDocForm({
+                        ...editDocForm,
+                        document_name: e.target.value,
+                      })
+                    }
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-sentinel-dark mb-1">
+                    Document Date *
+                  </label>
+                  <input
+                    type="date"
+                    max={todayDate}
+                    required
+                    value={editDocForm.document_date}
+                    onChange={(e) =>
+                      setEditDocForm({
+                        ...editDocForm,
+                        document_date: e.target.value,
+                      })
+                    }
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-sentinel-dark mb-1">
+                    Replace File (Optional)
+                  </label>
+                  <input
+                    type="file"
+                    accept=".pdf,.png,.jpg,.jpeg,.webp"
+                    onChange={(e) => setEditDocFile(e.target.files?.[0] || null)}
+                    className="block w-full text-xs text-gray-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sentinel-dark file:text-white hover:file:bg-gray-800 cursor-pointer"
+                  />
+                  <p className="text-[11px] text-gray-400 mt-1">
+                    Leave empty to keep the current S3 file unchanged.
+                  </p>
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingDoc(null)}
+                    className="px-4 py-2 rounded-lg border border-gray-300 text-xs font-medium text-gray-700 hover:bg-gray-50 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={updatingDoc}
+                    className="px-4 py-2 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                  >
+                    {updatingDoc ? "Updating..." : "Save Changes"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {renderEditBillModal()}
+      </div>
+    );
+  }
+
+  // ==================== 1ST PAGE: BILLS TABLE ====================
   return (
     <div className="space-y-6">
       {/* Header & Actions */}
@@ -1003,8 +2327,8 @@ export default function Bills() {
             Bills, Payments & S3 Document Vault
           </h1>
           <p className="text-xs text-gray-500 mt-0.5">
-            Track advertising invoices, payment installments, follow-up visits, and
-            pending balances • Total Bills: {pagination.total}
+            Select any bill row to open full details, payments, visits & S3 documents •
+            Total Bills: {pagination.total}
           </p>
         </div>
 
@@ -1074,7 +2398,7 @@ export default function Bills() {
               onClick={() => {
                 setSearchQuery("");
                 setStatusFilter("");
-                fetchBills("", "");
+                fetchBills("", "", 1, pageLimit);
               }}
               className="px-3 py-2 rounded-lg border border-gray-300 bg-white text-sm text-gray-600 hover:bg-gray-50 cursor-pointer"
             >
@@ -1096,7 +2420,7 @@ export default function Bills() {
         </select>
       </div>
 
-      {/* Bills Table */}
+      {/* Bills Table (Full Row Clickable) */}
       <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
         {loading ? (
           <div className="p-8 text-center text-sm text-gray-500">
@@ -1119,7 +2443,6 @@ export default function Bills() {
                   <th className="py-3 px-4 text-right">Pending Due</th>
                   <th className="py-3 px-4">Status</th>
                   <th className="py-3 px-4 font-semibold">Remark</th>
-                  <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-200">
@@ -1127,7 +2450,11 @@ export default function Bills() {
                   const rowId = getBillId(bill);
                   const pending = getBillPending(bill);
                   return (
-                    <tr key={rowId} className="hover:bg-gray-50">
+                    <tr
+                      key={rowId}
+                      onClick={() => openBillDetails(bill)}
+                      className="cursor-pointer hover:bg-orange-100 transition"
+                    >
                       <td className="py-3 px-4 font-mono font-semibold text-sentinel-dark whitespace-nowrap">
                         {bill.bill_number}
                       </td>
@@ -1152,49 +2479,10 @@ export default function Bills() {
                         {getStatusBadge(bill)}
                       </td>
                       <td
-                        className="py-3 px-4 text-gray-600 max-w-50 truncate"
+                        className="py-3 px-4 text-gray-600 max-w-xs truncate"
                         title={bill.remark || bill.remarks || ""}
                       >
                         {bill.remark || bill.remarks || "—"}
-                      </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => openPaymentsModal(bill)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-[11px] font-semibold text-sentinel-dark transition cursor-pointer"
-                          >
-                            <CreditCard className="h-3.5 w-3.5 text-sentinel-orange" />
-                            <span>Payments</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => openVisitsModal(bill)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-[11px] font-semibold text-sentinel-dark transition cursor-pointer"
-                          >
-                            <MapPin className="h-3.5 w-3.5 text-sentinel-orange" />
-                            <span>Visits</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => openEditBillModal(bill)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-[11px] font-semibold text-sentinel-dark transition cursor-pointer"
-                          >
-                            <Pencil className="h-3 w-3 text-sentinel-orange" />
-                            <span>Edit</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => openDocumentDrawer(bill)}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-[11px] font-semibold text-sentinel-dark transition cursor-pointer"
-                          >
-                            <Paperclip className="h-3.5 w-3.5 text-sentinel-orange" />
-                            <span>Documents</span>
-                          </button>
-                        </div>
                       </td>
                     </tr>
                   );
@@ -1203,9 +2491,73 @@ export default function Bills() {
             </table>
           </div>
         )}
+
+        {/* Pagination & Rows Per Page Bar */}
+        {!loading && pagination.total > 0 && (
+          <div className="px-4 py-3 border-t border-gray-200 bg-gray-50/70 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-gray-600">
+            <div>
+              Showing{" "}
+              <strong className="text-sentinel-dark">
+                {(pagination.page - 1) * pageLimit + 1}
+              </strong>
+              –
+              <strong className="text-sentinel-dark">
+                {Math.min(pagination.page * pageLimit, pagination.total)}
+              </strong>{" "}
+              of <strong className="text-sentinel-dark">{pagination.total}</strong>{" "}
+              bills
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-1.5">
+                <label htmlFor="bills-page-limit" className="text-gray-500">
+                  Rows per page:
+                </label>
+                <select
+                  id="bills-page-limit"
+                  value={pageLimit}
+                  onChange={handleLimitChange}
+                  className="rounded-lg border border-gray-300 bg-white px-2 py-1 text-xs font-medium text-sentinel-dark focus:border-sentinel-orange focus:outline-none cursor-pointer"
+                >
+                  {PAGE_LIMIT_OPTIONS.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handlePageChange(pagination.page - 1)}
+                  disabled={pagination.page <= 1}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-xs font-semibold text-sentinel-dark disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                  <span>Previous</span>
+                </button>
+
+                <span className="px-2 font-medium text-sentinel-dark">
+                  Page {pagination.page} of {pagination.totalPages}
+                </span>
+
+                <button
+                  type="button"
+                  onClick={() => handlePageChange(pagination.page + 1)}
+                  disabled={pagination.page >= pagination.totalPages}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-xs font-semibold text-sentinel-dark disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  <span>Next</span>
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* CREATE BILL MODAL (SEARCHABLE CUSTOMER DROPDOWN + NO RECEIVED FIELD) */}
+      {/* CREATE BILL MODAL */}
       {showCreateModal && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-xl border border-gray-200 shadow-lg max-w-md w-full p-6">
@@ -1215,7 +2567,7 @@ export default function Bills() {
                   Create New Advertising Bill
                 </h3>
                 <p className="text-[11px] text-gray-500 mt-0.5">
-                  New bills start as Pending; record payments from the Payments button.
+                  New bills start as Pending; click a bill row to record payments.
                 </p>
               </div>
               <button
@@ -1235,7 +2587,6 @@ export default function Bills() {
             )}
 
             <form onSubmit={handleCreateBill} className="space-y-4">
-              {/* Searchable Customer Dropdown */}
               <div ref={customerDropdownRef} className="relative">
                 <label className="block text-xs font-medium text-sentinel-dark">
                   Customer / Department *
@@ -1316,11 +2667,10 @@ export default function Bills() {
                                   {formatCustomerLabel(c)}
                                 </div>
                                 {c.phone_number && (
-                                <div className="text-[11px] text-gray-500 font-mono mt-0.5">
-                                {c.phone_number}
-                                 </div>
+                                  <div className="text-[11px] text-gray-500 font-mono mt-0.5">
+                                    {c.phone_number}
+                                  </div>
                                 )}
-
                               </button>
                             </li>
                           );
@@ -1359,6 +2709,7 @@ export default function Bills() {
                     <Calendar className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
                     <input
                       type="date"
+                      max={todayDate}
                       required
                       value={billForm.bill_date}
                       onChange={(e) =>
@@ -1423,724 +2774,6 @@ export default function Bills() {
                 </button>
               </div>
             </form>
-          </div>
-        </div>
-      )}
-
-      {/* EDIT BILL MODAL (NO RECEIVED FIELD) */}
-      {editingBill && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-xl border border-gray-200 shadow-lg max-w-md w-full p-6">
-            <div className="flex items-center justify-between border-b border-gray-200 pb-3 mb-4">
-              <div>
-                <h3 className="text-base font-bold text-sentinel-dark">
-                  Edit Bill • {editingBill.bill_number}
-                </h3>
-                <p className="text-[11px] text-gray-500 mt-0.5">
-                  {editingBill.customer_name || `Customer #${editingBill.customer_id}`} •
-                  Manage payments via the Payments button.
-                </p>
-              </div>
-              <button
-                onClick={() => setEditingBill(null)}
-                className="text-gray-400 hover:text-gray-600 cursor-pointer"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            {editBillError && (
-              <div className="mb-4 p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
-                <AlertCircle className="h-4 w-4 shrink-0" />
-                <span>{editBillError}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleUpdateBill} className="space-y-4">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-sentinel-dark">
-                    Bill Number *
-                  </label>
-                  <div className="mt-1 relative">
-                    <FileText className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
-                    <input
-                      type="text"
-                      required
-                      value={editBillForm.bill_number}
-                      onChange={(e) =>
-                        setEditBillForm({
-                          ...editBillForm,
-                          bill_number: e.target.value,
-                        })
-                      }
-                      className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-sentinel-dark">
-                    Bill Date *
-                  </label>
-                  <div className="mt-1 relative">
-                    <Calendar className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
-                    <input
-                      type="date"
-                      required
-                      value={editBillForm.bill_date}
-                      onChange={(e) =>
-                        setEditBillForm({
-                          ...editBillForm,
-                          bill_date: e.target.value,
-                        })
-                      }
-                      className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-sentinel-dark">
-                  Total Amount (₹) *
-                </label>
-                <div className="mt-1 relative">
-                  <IndianRupee className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0.01"
-                    required
-                    value={editBillForm.amount}
-                    onChange={(e) =>
-                      setEditBillForm({ ...editBillForm, amount: e.target.value })
-                    }
-                    className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
-                  />
-                </div>
-                <p className="text-[11px] text-gray-500 mt-1">
-                  Received so far:{" "}
-                  <span className="font-mono font-semibold text-green-700">
-                    {formatCurrency(editingBill.received)}
-                  </span>
-                </p>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-sentinel-dark">
-                  Remarks / Release Order Note
-                </label>
-                <textarea
-                  rows={2}
-                  value={editBillForm.remarks}
-                  onChange={(e) =>
-                    setEditBillForm({ ...editBillForm, remarks: e.target.value })
-                  }
-                  placeholder="Optional RO number, edition details, or follow-up notes..."
-                  className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setEditingBill(null)}
-                  className="px-4 py-2 rounded-lg border border-gray-300 text-xs font-medium text-gray-700 hover:bg-gray-50 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={updatingBill}
-                  className="px-4 py-2 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
-                >
-                  {updatingBill ? "Updating..." : "Save Changes"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* PAYMENTS SPLIT MODAL (LEFT = HISTORY, RIGHT = ADD/EDIT PAYMENT) */}
-      {paymentBill && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-          <div className="bg-white w-full max-w-5xl max-h-[88vh] rounded-xl flex flex-col shadow-xl border border-gray-200 overflow-hidden">
-            {/* Modal Header */}
-            <div className="px-5 py-4 border-b border-gray-200 flex items-center justify-between gap-3 shrink-0">
-              <div>
-                <div className="flex items-center gap-2">
-                  <h3 className="text-base font-bold text-sentinel-dark">
-                    Payments • {paymentBill.bill_number}
-                  </h3>
-                  {getStatusBadge(paymentBill)}
-                </div>
-                <p className="text-xs text-gray-500 mt-0.5">
-                  {paymentBill.customer_name ||
-                    `Customer #${paymentBill.customer_id}`}{" "}
-                  • Billed:{" "}
-                  <strong className="font-mono">
-                    {formatCurrency(paymentBill.amount)}
-                  </strong>{" "}
-                  • Received:{" "}
-                  <strong className="font-mono text-green-700">
-                    {formatCurrency(paymentBill.received)}
-                  </strong>{" "}
-                  • Pending:{" "}
-                  <strong className="font-mono text-red-700">
-                    {formatCurrency(paymentBillPending)}
-                  </strong>
-                </p>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setPaymentBill(null);
-                  resetPaymentForm();
-                }}
-                className="text-gray-400 hover:text-gray-600 cursor-pointer"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            {/* Split Body */}
-            <div className="flex-1 overflow-y-auto md:overflow-hidden grid grid-cols-1 md:grid-cols-12">
-              {/* LEFT SIDE: Payment History List */}
-              <div className="md:col-span-7 p-5 md:border-r border-gray-200 flex flex-col md:overflow-hidden bg-gray-50/50">
-                <div className="flex items-center justify-between mb-3 shrink-0">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-gray-500">
-                    Recorded Payments ({billPayments.length})
-                  </h4>
-                  {editingPayment && (
-                    <button
-                      type="button"
-                      onClick={resetPaymentForm}
-                      className="text-[11px] font-semibold text-sentinel-orange hover:underline cursor-pointer"
-                    >
-                      + Switch to New Payment
-                    </button>
-                  )}
-                </div>
-
-                {loadingPayments ? (
-                  <div className="py-10 flex items-center justify-center gap-2 text-xs text-gray-500">
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>Loading payment records...</span>
-                  </div>
-                ) : billPayments.length === 0 ? (
-                  <div className="py-10 text-center text-xs text-gray-500 border border-dashed border-gray-300 rounded-lg bg-white">
-                    No payments recorded for this bill yet.
-                  </div>
-                ) : (
-                  <ul className="space-y-2.5 md:flex-1 md:overflow-y-auto pr-1">
-                    {billPayments.map((payment) => {
-                      const isEditingThis = editingPayment?.id === payment.id;
-                      return (
-                        <li
-                          key={payment.id}
-                          className={`p-3.5 rounded-lg border bg-white transition ${
-                            isEditingThis
-                              ? "border-sentinel-orange ring-1 ring-sentinel-orange/40"
-                              : "border-gray-200 hover:border-sentinel-orange/50"
-                          }`}
-                        >
-                          <div className="flex items-start justify-between gap-3">
-                            <div className="space-y-1 min-w-0">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span className="text-sm font-bold font-mono text-green-700">
-                                  {formatCurrency(payment.amount)}
-                                </span>
-                                {payment.payment_mode && (
-                                  <span className="px-2 py-0.5 rounded-full bg-gray-100 text-sentinel-dark text-[10px] font-semibold">
-                                    {payment.payment_mode}
-                                  </span>
-                                )}
-                                <span className="text-[11px] text-gray-500">
-                                  {payment.payment_date
-                                    ? new Date(
-                                        payment.payment_date
-                                      ).toLocaleDateString("en-IN")
-                                    : "—"}
-                                </span>
-                              </div>
-
-                              <div className="text-[11px] text-gray-600 flex flex-wrap gap-x-3 gap-y-0.5">
-                                {payment.bank_name && (
-                                  <span>Bank: {payment.bank_name}</span>
-                                )}
-                                {payment.payment_reference_id && (
-                                  <span className="font-mono">
-                                    Ref: {payment.payment_reference_id}
-                                  </span>
-                                )}
-                              </div>
-
-                              {payment.remarks && (
-                                <p className="text-[11px] text-gray-500">
-                                  {payment.remarks}
-                                </p>
-                              )}
-                            </div>
-
-                            <button
-                              type="button"
-                              onClick={() => startEditPayment(payment)}
-                              className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-[11px] font-semibold text-sentinel-dark cursor-pointer"
-                            >
-                              <Pencil className="h-3 w-3 text-sentinel-orange" />
-                              <span>Edit</span>
-                            </button>
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </div>
-
-              {/* RIGHT SIDE: Add / Edit Payment Form */}
-              <div className="md:col-span-5 p-5 bg-white md:overflow-y-auto space-y-3">
-                <form
-                  onSubmit={handleSavePayment}
-                  className="p-4 rounded-xl bg-gray-50 border border-gray-200 space-y-3"
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="text-xs font-bold text-sentinel-dark">
-                      {editingPayment
-                        ? `Edit Payment #${editingPayment.id}`
-                        : "Record New Payment"}
-                    </div>
-                    {editingPayment && (
-                      <button
-                        type="button"
-                        onClick={resetPaymentForm}
-                        className="text-[11px] text-gray-500 hover:text-sentinel-dark cursor-pointer"
-                      >
-                        Cancel Edit
-                      </button>
-                    )}
-                  </div>
-
-                  {!editingPayment && paymentBillPending <= 0 ? (
-                    <div className="p-3 rounded-lg bg-green-50 border border-green-200 text-xs text-green-800">
-                      This bill is fully paid. Click <strong>Edit</strong> on an
-                      existing payment on the left if you need to adjust a record.
-                    </div>
-                  ) : (
-                    <>
-                      <div className="text-[11px] text-gray-500">
-                        Max allowed:{" "}
-                        <strong className="font-mono text-sentinel-dark">
-                          {formatCurrency(paymentModalMaxAllowed)}
-                        </strong>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-2.5">
-                        <div>
-                          <label className="block text-[11px] font-medium text-gray-700 mb-1">
-                            Payment Date *
-                          </label>
-                          <input
-                            type="date"
-                            required
-                            value={paymentForm.payment_date}
-                            onChange={(e) =>
-                              setPaymentForm({
-                                ...paymentForm,
-                                payment_date: e.target.value,
-                              })
-                            }
-                            className="w-full rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs focus:border-sentinel-orange focus:outline-none"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-[11px] font-medium text-gray-700 mb-1">
-                            Amount (₹) *
-                          </label>
-                          <input
-                            type="number"
-                            step="0.01"
-                            min="0.01"
-                            max={
-                              paymentModalMaxAllowed > 0
-                                ? paymentModalMaxAllowed
-                                : undefined
-                            }
-                            required
-                            value={paymentForm.amount}
-                            onChange={(e) =>
-                              setPaymentForm({
-                                ...paymentForm,
-                                amount: e.target.value,
-                              })
-                            }
-                            placeholder="15000"
-                            className="w-full rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs focus:border-sentinel-orange focus:outline-none"
-                          />
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-2.5">
-                        <div>
-                          <label className="block text-[11px] font-medium text-gray-700 mb-1">
-                            Payment Mode
-                          </label>
-                          <select
-                            value={paymentForm.payment_mode}
-                            onChange={(e) =>
-                              setPaymentForm({
-                                ...paymentForm,
-                                payment_mode: e.target.value,
-                              })
-                            }
-                            className="w-full rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs focus:border-sentinel-orange focus:outline-none"
-                          >
-                            <option value="">Optional</option>
-                            {PAYMENT_MODES.map((mode) => (
-                              <option key={mode} value={mode}>
-                                {mode}
-                              </option>
-                            ))}
-                            {paymentForm.payment_mode &&
-                              !PAYMENT_MODES.includes(paymentForm.payment_mode) && (
-                                <option value={paymentForm.payment_mode}>
-                                  {paymentForm.payment_mode}
-                                </option>
-                              )}
-                          </select>
-                        </div>
-
-                        <div>
-                          <label className="block text-[11px] font-medium text-gray-700 mb-1">
-                            Bank Name
-                          </label>
-                          <input
-                            type="text"
-                            value={paymentForm.bank_name}
-                            onChange={(e) =>
-                              setPaymentForm({
-                                ...paymentForm,
-                                bank_name: e.target.value,
-                              })
-                            }
-                            placeholder="e.g. SBI"
-                            className="w-full rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs focus:border-sentinel-orange focus:outline-none"
-                          />
-                        </div>
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] font-medium text-gray-700 mb-1">
-                          Reference / UTR ID
-                        </label>
-                        <input
-                          type="text"
-                          value={paymentForm.payment_reference_id}
-                          onChange={(e) =>
-                            setPaymentForm({
-                              ...paymentForm,
-                              payment_reference_id: e.target.value,
-                            })
-                          }
-                          placeholder="e.g. NEFT202612190001"
-                          className="w-full rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs focus:border-sentinel-orange focus:outline-none"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] font-medium text-gray-700 mb-1">
-                          Remarks
-                        </label>
-                        <textarea
-                          rows={2}
-                          value={paymentForm.remarks}
-                          onChange={(e) =>
-                            setPaymentForm({
-                              ...paymentForm,
-                              remarks: e.target.value,
-                            })
-                          }
-                          placeholder="Optional payment note..."
-                          className="w-full rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs focus:border-sentinel-orange focus:outline-none"
-                        />
-                      </div>
-
-                      <button
-                        type="submit"
-                        disabled={savingPayment}
-                        className="w-full py-2 px-4 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
-                      >
-                        {savingPayment ? (
-                          <>
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            <span>Saving...</span>
-                          </>
-                        ) : (
-                          <>
-                            <Plus className="h-3.5 w-3.5" />
-                            <span>
-                              {editingPayment ? "Update Payment" : "Save Payment"}
-                            </span>
-                          </>
-                        )}
-                      </button>
-                    </>
-                  )}
-                </form>
-
-                {paymentSuccess && (
-                  <div className="p-3 rounded-lg bg-green-50 border border-green-300 flex items-center gap-2 text-xs text-green-800">
-                    <CheckCircle2 className="h-4 w-4 shrink-0" />
-                    <span>{paymentSuccess}</span>
-                  </div>
-                )}
-
-                {paymentError && (
-                  <div className="p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
-                    <AlertCircle className="h-4 w-4 shrink-0" />
-                    <span>{paymentError}</span>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* VISITS SPLIT MODAL (LEFT = VISIT LOG, RIGHT = ADD/EDIT VISIT) */}
-      {visitBill && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-          <div className="bg-white w-full max-w-4xl max-h-[85vh] rounded-xl flex flex-col shadow-xl border border-gray-200 overflow-hidden">
-            {/* Modal Header */}
-            <div className="px-5 py-4 border-b border-gray-200 flex items-center justify-between gap-3 shrink-0">
-              <div>
-                <div className="flex items-center gap-2">
-                  <h3 className="text-base font-bold text-sentinel-dark">
-                    Visits • {visitBill.bill_number}
-                  </h3>
-                  {getStatusBadge(visitBill)}
-                </div>
-                <p className="text-xs text-gray-500 mt-0.5">
-                  {visitBill.customer_name || `Customer #${visitBill.customer_id}`} •
-                  Pending Due:{" "}
-                  <strong className="font-mono text-red-700">
-                    {formatCurrency(getBillPending(visitBill))}
-                  </strong>
-                </p>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setVisitBill(null);
-                  resetVisitForm();
-                }}
-                className="text-gray-400 hover:text-gray-600 cursor-pointer"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            {/* Split Body */}
-            <div className="flex-1 overflow-y-auto md:overflow-hidden grid grid-cols-1 md:grid-cols-12">
-              {/* LEFT SIDE: Visit History List */}
-              <div className="md:col-span-7 p-5 md:border-r border-gray-200 flex flex-col md:overflow-hidden bg-gray-50/50">
-                <div className="flex items-center justify-between mb-3 shrink-0">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-gray-500">
-                    Recorded Visits ({billVisits.length})
-                  </h4>
-                  {editingVisit && (
-                    <button
-                      type="button"
-                      onClick={resetVisitForm}
-                      className="text-[11px] font-semibold text-sentinel-orange hover:underline cursor-pointer"
-                    >
-                      + Switch to New Visit
-                    </button>
-                  )}
-                </div>
-
-                {loadingVisits ? (
-                  <div className="py-10 flex items-center justify-center gap-2 text-xs text-gray-500">
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>Loading visit records...</span>
-                  </div>
-                ) : billVisits.length === 0 ? (
-                  <div className="py-10 text-center text-xs text-gray-500 border border-dashed border-gray-300 rounded-lg bg-white">
-                    No visits logged for this bill yet.
-                  </div>
-                ) : (
-                  <ul className="space-y-2.5 md:flex-1 md:overflow-y-auto pr-1">
-                    {billVisits.map((visit) => {
-                      const isEditingThis = editingVisit?.id === visit.id;
-                      return (
-                        <li
-                          key={visit.id}
-                          className={`p-3.5 rounded-lg border bg-white transition ${
-                            isEditingThis
-                              ? "border-sentinel-orange ring-1 ring-sentinel-orange/40"
-                              : "border-gray-200 hover:border-sentinel-orange/50"
-                          }`}
-                        >
-                          <div className="flex items-start justify-between gap-3">
-                            <div className="space-y-1 min-w-0">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span className="text-xs font-bold text-sentinel-dark">
-                                  {visit.visitor_person_name}
-                                </span>
-                                <span className="px-2 py-0.5 rounded-full bg-orange-50 text-sentinel-orange text-[10px] font-semibold">
-                                  {visit.visit_date
-                                    ? new Date(visit.visit_date).toLocaleDateString(
-                                        "en-IN"
-                                      )
-                                    : "—"}
-                                </span>
-                              </div>
-
-                              {visit.remarks && (
-                                <p className="text-xs text-gray-600 whitespace-pre-wrap">
-                                  {visit.remarks}
-                                </p>
-                              )}
-
-                              {(visit.updated_at || visit.created_at) && (
-                                <div className="text-[10px] text-gray-400">
-                                  Updated:{" "}
-                                  {new Date(
-                                    visit.updated_at || visit.created_at
-                                  ).toLocaleString("en-IN")}
-                                </div>
-                              )}
-                            </div>
-
-                            <button
-                              type="button"
-                              onClick={() => startEditVisit(visit)}
-                              className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-[11px] font-semibold text-sentinel-dark cursor-pointer"
-                            >
-                              <Pencil className="h-3 w-3 text-sentinel-orange" />
-                              <span>Edit</span>
-                            </button>
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </div>
-
-              {/* RIGHT SIDE: Log / Edit Visit Form */}
-              <div className="md:col-span-5 p-5 bg-white md:overflow-y-auto space-y-3">
-                <form
-                  onSubmit={handleSaveVisit}
-                  className="p-4 rounded-xl bg-gray-50 border border-gray-200 space-y-3"
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="text-xs font-bold text-sentinel-dark">
-                      {editingVisit
-                        ? `Edit Visit #${editingVisit.id}`
-                        : "Log New Visit"}
-                    </div>
-                    {editingVisit && (
-                      <button
-                        type="button"
-                        onClick={resetVisitForm}
-                        className="text-[11px] text-gray-500 hover:text-sentinel-dark cursor-pointer"
-                      >
-                        Cancel Edit
-                      </button>
-                    )}
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-medium text-gray-700 mb-1">
-                      Visitor Name *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={visitForm.visitor_person_name}
-                      onChange={(e) =>
-                        setVisitForm({
-                          ...visitForm,
-                          visitor_person_name: e.target.value,
-                        })
-                      }
-                      placeholder="e.g. Rahul Sharma"
-                      className="w-full rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs focus:border-sentinel-orange focus:outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-medium text-gray-700 mb-1">
-                      Visit Date *
-                    </label>
-                    <input
-                      type="date"
-                      required
-                      value={visitForm.visit_date}
-                      onChange={(e) =>
-                        setVisitForm({ ...visitForm, visit_date: e.target.value })
-                      }
-                      className="w-full rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs focus:border-sentinel-orange focus:outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-medium text-gray-700 mb-1">
-                      Remarks
-                    </label>
-                    <textarea
-                      rows={3}
-                      value={visitForm.remarks}
-                      onChange={(e) =>
-                        setVisitForm({ ...visitForm, remarks: e.target.value })
-                      }
-                      placeholder="Notes from the visit, person met, next follow-up date..."
-                      className="w-full rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs focus:border-sentinel-orange focus:outline-none"
-                    />
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={savingVisit}
-                    className="w-full py-2 px-4 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
-                  >
-                    {savingVisit ? (
-                      <>
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        <span>Saving...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Plus className="h-3.5 w-3.5" />
-                        <span>
-                          {editingVisit ? "Update Visit" : "Save Visit"}
-                        </span>
-                      </>
-                    )}
-                  </button>
-                </form>
-
-                {visitSuccess && (
-                  <div className="p-3 rounded-lg bg-green-50 border border-green-300 flex items-center gap-2 text-xs text-green-800">
-                    <CheckCircle2 className="h-4 w-4 shrink-0" />
-                    <span>{visitSuccess}</span>
-                  </div>
-                )}
-
-                {visitError && (
-                  <div className="p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
-                    <AlertCircle className="h-4 w-4 shrink-0" />
-                    <span>{visitError}</span>
-                  </div>
-                )}
-              </div>
-            </div>
           </div>
         </div>
       )}
@@ -2260,309 +2893,6 @@ export default function Bills() {
                 </div>
               )}
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* S3 DOCUMENTS SPLIT MODAL */}
-      {selectedBill && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-          <div className="bg-white w-full max-w-4xl max-h-[85vh] rounded-xl flex flex-col shadow-xl border border-gray-200 overflow-hidden">
-            {/* Modal Header */}
-            <div className="px-5 py-4 border-b border-gray-200 flex items-center justify-between shrink-0">
-              <div>
-                <h3 className="text-base font-bold text-sentinel-dark">
-                  S3 Documents • {selectedBill.bill_number}
-                </h3>
-                <p className="text-xs text-gray-500 mt-0.5">
-                  {selectedBill.customer_name ||
-                    `Customer #${selectedBill.customer_id}`}{" "}
-                  • {formatCurrency(selectedBill.amount)}
-                </p>
-              </div>
-              <button
-                onClick={() => {
-                  setSelectedBill(null);
-                  setEditingDoc(null);
-                }}
-                className="text-gray-400 hover:text-gray-600 cursor-pointer"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            {/* Split Body: Left = Attached Files, Right = Upload Form */}
-            <div className="flex-1 overflow-y-auto md:overflow-hidden grid grid-cols-1 md:grid-cols-12">
-              {/* LEFT SIDE: Scrollable Attached Files List */}
-              <div className="md:col-span-7 p-5 md:border-r border-gray-200 flex flex-col md:overflow-hidden bg-gray-50/50">
-                <div className="flex items-center justify-between mb-3 shrink-0">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-gray-500">
-                    Attached Files ({documents.length})
-                  </h4>
-                </div>
-
-                {loadingDocs ? (
-                  <div className="py-10 flex items-center justify-center gap-2 text-xs text-gray-500">
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>Loading S3 documents...</span>
-                  </div>
-                ) : documents.length === 0 ? (
-                  <div className="py-10 text-center text-xs text-gray-500 border border-dashed border-gray-300 rounded-lg bg-white">
-                    No files uploaded for this bill yet.
-                  </div>
-                ) : (
-                  <ul className="space-y-2 md:flex-1 md:overflow-y-auto pr-1">
-                    {documents.map((doc) => {
-                      const docId = doc.document_id || doc.id;
-                      return (
-                        <li
-                          key={docId}
-                          className="p-3 rounded-lg border border-gray-200 bg-white flex items-center justify-between gap-3 hover:border-sentinel-orange/50 transition"
-                        >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <FileText className="h-4 w-4 text-sentinel-orange shrink-0" />
-                            <div className="min-w-0">
-                              <div className="text-xs font-semibold text-sentinel-dark truncate">
-                                {doc.document_name ||
-                                  doc.file_name ||
-                                  doc.original_name ||
-                                  `Document #${docId}`}
-                              </div>
-                              <div className="text-[11px] text-gray-400">
-                                {doc.document_date
-                                  ? new Date(doc.document_date).toLocaleDateString(
-                                      "en-IN"
-                                    )
-                                  : doc.created_at
-                                  ? new Date(doc.created_at).toLocaleString("en-IN")
-                                  : "Stored in AWS S3"}
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => openEditDocModal(doc)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-[11px] font-medium text-sentinel-dark cursor-pointer"
-                            >
-                              <Pencil className="h-3 w-3 text-sentinel-orange" />
-                              <span>Edit</span>
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => handleViewDocument(doc)}
-                              disabled={openingDocId === docId}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sentinel-dark text-white text-[11px] font-medium hover:bg-gray-800 disabled:opacity-50 cursor-pointer"
-                            >
-                              <span>
-                                {openingDocId === docId ? "Opening..." : "View"}
-                              </span>
-                              <ExternalLink className="h-3 w-3" />
-                            </button>
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </div>
-
-              {/* RIGHT SIDE: Upload Form */}
-              <div className="md:col-span-5 p-5 flex flex-col justify-start space-y-4 bg-white md:overflow-y-auto">
-                <form
-                  onSubmit={handleUploadDocument}
-                  className="p-4 rounded-xl bg-gray-50 border border-dashed border-gray-300 space-y-3"
-                >
-                  <div className="text-xs font-semibold text-sentinel-dark">
-                    Upload Invoice, Release Order, or Tear Sheet
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-medium text-gray-700 mb-1">
-                      Document Name *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={docName}
-                      onChange={(e) => setDocName(e.target.value)}
-                      placeholder="e.g. Release Order / Tear Sheet"
-                      className="w-full rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs focus:border-sentinel-orange focus:outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-medium text-gray-700 mb-1">
-                      Document Date *
-                    </label>
-                    <input
-                      type="date"
-                      required
-                      value={docDate}
-                      onChange={(e) => setDocDate(e.target.value)}
-                      className="w-full rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs focus:border-sentinel-orange focus:outline-none"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-medium text-gray-700 mb-1">
-                      Select File (PDF / Image) *
-                    </label>
-                    <input
-                      id="s3-doc-input"
-                      type="file"
-                      required
-                      accept=".pdf,.png,.jpg,.jpeg,.webp"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0] || null;
-                        setSelectedFile(file);
-                        if (file && !docName) {
-                          setDocName(file.name.replace(/\.[^/.]+$/, ""));
-                        }
-                      }}
-                      className="block w-full text-xs text-gray-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sentinel-dark file:text-white hover:file:bg-gray-800 cursor-pointer"
-                    />
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={
-                      !selectedFile || !docName.trim() || !docDate || uploadingDoc
-                    }
-                    className="w-full py-2 px-4 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
-                  >
-                    {uploadingDoc ? (
-                      <>
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                        <span>Uploading to AWS S3...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Upload className="h-4 w-4" />
-                        <span>Upload Document</span>
-                      </>
-                    )}
-                  </button>
-                </form>
-
-                {docSuccess && (
-                  <div className="p-3 rounded-lg bg-green-50 border border-green-300 flex items-center gap-2 text-xs text-green-800">
-                    <CheckCircle2 className="h-4 w-4 shrink-0" />
-                    <span>{docSuccess}</span>
-                  </div>
-                )}
-
-                {docError && (
-                  <div className="p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
-                    <AlertCircle className="h-4 w-4 shrink-0" />
-                    <span>{docError}</span>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* EDIT S3 DOCUMENT MODAL */}
-      {editingDoc && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-60">
-          <div className="bg-white rounded-xl border border-gray-200 shadow-lg max-w-md w-full p-6">
-            <div className="flex items-center justify-between border-b border-gray-200 pb-3 mb-4">
-              <div>
-                <h3 className="text-base font-bold text-sentinel-dark">
-                  Edit S3 Document
-                </h3>
-                <p className="text-[11px] text-gray-500 mt-0.5">
-                  Update metadata or optionally replace the file in AWS S3.
-                </p>
-              </div>
-              <button
-                onClick={() => setEditingDoc(null)}
-                className="text-gray-400 hover:text-gray-600 cursor-pointer"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            {editDocError && (
-              <div className="mb-4 p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
-                <AlertCircle className="h-4 w-4 shrink-0" />
-                <span>{editDocError}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleUpdateDocument} className="space-y-4">
-              <div>
-                <label className="block text-xs font-medium text-sentinel-dark mb-1">
-                  Document Name *
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={editDocForm.document_name}
-                  onChange={(e) =>
-                    setEditDocForm({
-                      ...editDocForm,
-                      document_name: e.target.value,
-                    })
-                  }
-                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-sentinel-dark mb-1">
-                  Document Date *
-                </label>
-                <input
-                  type="date"
-                  required
-                  value={editDocForm.document_date}
-                  onChange={(e) =>
-                    setEditDocForm({
-                      ...editDocForm,
-                      document_date: e.target.value,
-                    })
-                  }
-                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-sentinel-dark mb-1">
-                  Replace File (Optional)
-                </label>
-                <input
-                  type="file"
-                  accept=".pdf,.png,.jpg,.jpeg,.webp"
-                  onChange={(e) => setEditDocFile(e.target.files?.[0] || null)}
-                  className="block w-full text-xs text-gray-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sentinel-dark file:text-white hover:file:bg-gray-800 cursor-pointer"
-                />
-                <p className="text-[11px] text-gray-400 mt-1">
-                  Leave empty to keep the current S3 file unchanged.
-                </p>
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setEditingDoc(null)}
-                  className="px-4 py-2 rounded-lg border border-gray-300 text-xs font-medium text-gray-700 hover:bg-gray-50 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={updatingDoc}
-                  className="px-4 py-2 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
-                >
-                  {updatingDoc ? "Updating..." : "Save Changes"}
-                </button>
-              </div>
-            </form>
           </div>
         </div>
       )}

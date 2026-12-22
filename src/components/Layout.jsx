@@ -134,7 +134,7 @@ export default function Layout() {
   ];
 
   return (
-    <div className="min-h-screen flex bg-[#F7FAFC] text-sentinel-dark">
+    <div className="h-screen overflow-hidden flex bg-[#F7FAFC] text-sentinel-dark">
       {/* Mobile Backdrop Overlay */}
       {sidebarOpen && (
         <div
@@ -143,14 +143,14 @@ export default function Layout() {
         />
       )}
 
-      {/* Sidebar (Slide-over drawer on mobile, fixed column on desktop) */}
+      {/* Sidebar (Slide-over drawer on mobile, fixed full-height column on desktop) */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 w-64 bg-[#141B24] text-white flex flex-col transform transition-transform duration-200 ease-in-out md:static md:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-40 w-64 h-full shrink-0 bg-[#141B24] text-white flex flex-col transform transition-transform duration-200 ease-in-out md:static md:translate-x-0 ${
           sidebarOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
         {/* Brand Header */}
-        <div className="p-5 flex items-center justify-between border-b border-white/10">
+        <div className="p-5 flex items-center justify-between border-b border-white/10 shrink-0">
           <div className="flex items-center gap-3">
             <img
               src={sentinelLogo}
@@ -198,7 +198,7 @@ export default function Layout() {
         </nav>
 
         {/* Bottom User Profile, Change Password & Sign Out */}
-        <div className="p-4 border-t border-white/10">
+        <div className="p-4 border-t border-white/10 shrink-0">
           <div className="text-sm font-semibold text-white truncate">
             {user?.name || "Staff User"}
           </div>
@@ -227,9 +227,9 @@ export default function Layout() {
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
         {/* Top Header */}
-        <header className="sticky top-0 z-20 bg-white border-b border-gray-200 px-4 py-3 md:px-6 md:py-4 flex items-center justify-between gap-3">
+        <header className="shrink-0 z-20 bg-white border-b border-gray-200 px-4 py-3 md:px-6 md:py-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             {/* Hamburger button (mobile only) */}
             <button
@@ -265,7 +265,7 @@ export default function Layout() {
           )}
         </header>
 
-        {/* Page Content */}
+        {/* Scrollable Page Content */}
         <main className="flex-1 overflow-y-auto p-4 md:p-6">
           <Outlet />
         </main>
