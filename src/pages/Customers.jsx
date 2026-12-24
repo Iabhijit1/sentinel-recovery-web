@@ -104,7 +104,7 @@ export default function Customers() {
   const [loadingCustomerBills, setLoadingCustomerBills] = useState(false);
   const [detailSuccessMsg, setDetailSuccessMsg] = useState("");
 
-  // Create Bill (+ Optional First Document Upload) Modal State (no received field)
+  // Create Bill (Optional) Modal State (no received field)
   const [showCreateBillModal, setShowCreateBillModal] = useState(false);
   const [newBillForm, setNewBillForm] = useState({
     bill_number: "",
@@ -327,15 +327,26 @@ export default function Customers() {
     e.preventDefault();
     setError("");
     setSuccessMsg("");
+
+    const trimmedEmail = formData.email.trim();
+    const trimmedPhone = formData.phone_number.trim();
+
+    if (trimmedPhone && !/^\d{10}$/.test(trimmedPhone)) {
+      setError("Phone number must be exactly 10 digits.");
+      return;
+    }
+
     setSubmitting(true);
 
     try {
-      const res = await customerAPI.create({
+      const payload = {
         customer_name: formData.customer_name.trim(),
         contact_person_name: formData.contact_person_name.trim(),
-        email: formData.email.trim(),
-        phone_number: formData.phone_number.trim(),
-      });
+      };
+      if (trimmedEmail) payload.email = trimmedEmail;
+      if (trimmedPhone) payload.phone_number = trimmedPhone;
+
+      const res = await customerAPI.create(payload);
 
       setSuccessMsg(res.data.message || "Customer created successfully!");
       setFormData({
@@ -356,7 +367,7 @@ export default function Customers() {
     }
   };
 
-  // ==================== EDIT CUSTOMER HANDLERS ====================
+  // EDIT CUSTOMER HANDLERS
   const openEditCustomerModal = (cust) => {
     setEditCustomerError("");
     setEditingCustomer(cust);
@@ -397,19 +408,15 @@ export default function Customers() {
     }
 
     if (trimmedEmail !== (editingCustomer.email || "").trim()) {
-      if (!trimmedEmail) {
-        setEditCustomerError("Email Address cannot be empty.");
-        return;
-      }
-      payload.email = trimmedEmail;
+      payload.email = trimmedEmail || null;
     }
 
     if (trimmedPhone !== (editingCustomer.phone_number || "").trim()) {
-      if (!/^\d{10}$/.test(trimmedPhone)) {
+      if (trimmedPhone && !/^\d{10}$/.test(trimmedPhone)) {
         setEditCustomerError("Phone number must be exactly 10 digits.");
         return;
       }
-      payload.phone_number = trimmedPhone;
+      payload.phone_number = trimmedPhone || null;
     }
 
     if (Object.keys(payload).length === 0) {
@@ -448,7 +455,7 @@ export default function Customers() {
     }
   };
 
-  // ==================== VIEW CUSTOMER, BILLS, PAYMENTS, VISITS & S3 DOCUMENTS ====================
+  // VIEW CUSTOMER, BILLS, PAYMENTS, VISITS & S3 DOCUMENTS
   const loadPaymentsForBill = async (billId) => {
     setPayments([]);
     setPaymentError("");
@@ -625,7 +632,7 @@ export default function Customers() {
     scrollToTop();
   };
 
-  // ==================== CREATE BILL HANDLERS ====================
+  // CREATE BILL HANDLERS
   const openCreateBillModal = () => {
     setBillModalError("");
     setNewBillForm({
@@ -850,7 +857,7 @@ export default function Customers() {
     }
   };
 
-  // ==================== PAYMENT ADD / EDIT HANDLERS ====================
+  // PAYMENT ADD / EDIT HANDLERS
   const openAddPaymentModal = () => {
     setPaymentModalError("");
     setEditingPayment(null);
@@ -986,7 +993,7 @@ export default function Customers() {
     }
   };
 
-  // ==================== BILL VISIT ADD / EDIT HANDLERS ====================
+  // BILL VISIT ADD / EDIT HANDLERS
   const openAddVisitModal = () => {
     setVisitModalError("");
     setEditingVisit(null);
@@ -1099,7 +1106,7 @@ export default function Customers() {
     }
   };
 
-  // ==================== S3 DOCUMENTS UPLOAD / EDIT / VIEW ====================
+  // S3 DOCUMENTS UPLOAD / EDIT / VIEW
   const handleUploadDocument = async (e) => {
     e.preventDefault();
     if (!selectedFile || !selectedBill || !docName.trim() || !docDate) return;
@@ -1285,7 +1292,7 @@ export default function Customers() {
     );
   };
 
-  // ==================== SHARED EDIT CUSTOMER MODAL ====================
+  //SHARED EDIT CUSTOMER MODAL
   const renderEditCustomerModal = () => {
     if (!editingCustomer) return null;
 
@@ -1356,13 +1363,12 @@ export default function Customers() {
 
             <div>
               <label className="block text-xs font-medium text-sentinel-dark">
-                Email Address *
+                Email Address (Optional)
               </label>
               <div className="mt-1 relative">
                 <Mail className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
                 <input
                   type="email"
-                  required
                   value={editCustomerForm.email}
                   onChange={(e) =>
                     setEditCustomerForm({
@@ -1370,6 +1376,7 @@ export default function Customers() {
                       email: e.target.value,
                     })
                   }
+                  placeholder="account@gmail.com"
                   className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
                 />
               </div>
@@ -1377,14 +1384,13 @@ export default function Customers() {
 
             <div>
               <label className="block text-xs font-medium text-sentinel-dark">
-                Phone Number (10 digits) *
+                Phone Number (Optional)
               </label>
               <div className="mt-1 relative">
                 <Phone className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
                 <input
                   type="tel"
                   inputMode="numeric"
-                  required
                   value={editCustomerForm.phone_number}
                   onChange={(e) => {
                     const digitsOnly = e.target.value
@@ -1423,7 +1429,7 @@ export default function Customers() {
     );
   };
 
-  // ==================== SHARED EDIT BILL MODAL (NO RECEIVED FIELD) ====================
+  // SHARED EDIT BILL MODAL (NO RECEIVED FIELD)
   const renderEditBillModal = () => {
     if (!editingBill) return null;
 
@@ -1563,7 +1569,7 @@ export default function Customers() {
     );
   };
 
-  // ==================== 3RD PAGE: DEDICATED BILL DETAILS WITH TABS (PAYMENTS | VISITS | DOCUMENTS) ====================
+  // 3RD : DEDICATED BILL DETAILS WITH TABS (PAYMENTS, VISITS, DOCUMENTS)
   if (viewingCustomer && selectedBill) {
     const remainingPending = getBillPending(selectedBill);
     const maxEditableAmount = editingPayment
@@ -1687,7 +1693,7 @@ export default function Customers() {
           </div>
         )}
 
-        {/* Main Bill Summary Card (Pinned Above Tabs) */}
+        {/* Main Bill Summary Card */}
         <div className="bg-white rounded-xl border border-gray-200 shadow-sm p-6 space-y-5">
           {/* Financial & Metadata Grid */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -1748,7 +1754,7 @@ export default function Customers() {
           </div>
         </div>
 
-        {/* ==================== TABBED WORKSPACE (PAYMENTS | VISITS | DOCUMENTS) ==================== */}
+        {/*TABBED WORKSPACE (PAYMENTS, VISITS, DOCUMENTS)*/}
         <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
           {/* Tab Header Bar */}
           <div className="px-4 sm:px-6 border-b border-gray-200 bg-gray-50/60 flex items-center gap-1 sm:gap-2 overflow-x-auto">
@@ -2615,7 +2621,7 @@ export default function Customers() {
     );
   }
 
-  // ==================== 2ND PAGE: CUSTOMER BILLS LIST VIEW ====================
+  // 2ND: CUSTOMER BILLS LIST VIEW
   if (viewingCustomer) {
     const totalCustomerBills = customerBills.length;
     const totalCustomerBillsPages = Math.max(
@@ -2626,6 +2632,13 @@ export default function Customers() {
       (customerBillsPage - 1) * customerBillsLimit,
       customerBillsPage * customerBillsLimit
     );
+    const customerContactMeta = [
+      viewingCustomer.contact_person_name,
+      viewingCustomer.phone_number,
+      viewingCustomer.email,
+    ]
+      .filter(Boolean)
+      .join(" • ");
 
     return (
       <div className="space-y-6">
@@ -2660,8 +2673,7 @@ export default function Customers() {
                 {viewingCustomer.customer_name}
               </h1>
               <p className="text-xs text-gray-500 mt-0.5">
-                {viewingCustomer.contact_person_name} • {viewingCustomer.phone_number} •{" "}
-                {viewingCustomer.email}
+                {customerContactMeta || "—"}
               </p>
             </div>
           </div>
@@ -2818,7 +2830,7 @@ export default function Customers() {
               </table>
             </div>
 
-            {/* Customer Bills Pagination & Rows Per Page Bar */}
+            {/* Customer Bills Pagination & Rows Per Page */}
             {totalCustomerBills > 0 && (
               <div className="px-4 py-3 border-t border-gray-200 bg-gray-50/70 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-gray-600">
                 <div>
@@ -2902,7 +2914,7 @@ export default function Customers() {
           </div>
         )}
 
-        {/* ==================== CREATE BILL (+ OPTIONAL UPLOAD) MODAL ==================== */}
+        {/*CREATE BILL (OPTIONAL) MODAL*/}
         {showCreateBillModal && (
           <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
             <div className="bg-white rounded-xl border border-gray-200 shadow-lg max-w-lg w-full p-6 max-h-[90vh] overflow-y-auto">
@@ -3100,7 +3112,7 @@ export default function Customers() {
     );
   }
 
-  // ==================== 1ST PAGE: CUSTOMERS & DEPARTMENTS TABLE ====================
+  //1ST: CUSTOMERS & DEPARTMENTS TABLE
   return (
     <div className="space-y-6">
       {/* Header & Action */}
@@ -3204,8 +3216,12 @@ export default function Customers() {
                       {cust.customer_name}
                     </td>
                     <td className="py-3 px-4">{cust.contact_person_name}</td>
-                    <td className="py-3 px-4 font-mono">{cust.phone_number}</td>
-                    <td className="py-3 px-4 text-gray-600">{cust.email}</td>
+                    <td className="py-3 px-4 font-mono">
+                      {cust.phone_number || "—"}
+                    </td>
+                    <td className="py-3 px-4 text-gray-600">
+                      {cust.email || "—"}
+                    </td>
                     <td className="py-3 px-4">
                       <span className="px-2 py-0.5 rounded-full bg-green-100 text-green-800 text-[11px] font-medium capitalize">
                         {cust.status || "active"}
@@ -3303,7 +3319,7 @@ export default function Customers() {
         )}
       </div>
 
-      {/* Add Customer Modal */}
+      {/*Customer Modal */}
       {showModal && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-xl border border-gray-200 shadow-lg max-w-md w-full p-6">
@@ -3370,13 +3386,12 @@ export default function Customers() {
 
               <div>
                 <label className="block text-xs font-medium text-sentinel-dark">
-                  Email Address *
+                  Email Address (Optional)
                 </label>
                 <div className="mt-1 relative">
                   <Mail className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
                   <input
                     type="email"
-                    required
                     value={formData.email}
                     onChange={(e) =>
                       setFormData({ ...formData, email: e.target.value })
@@ -3389,17 +3404,14 @@ export default function Customers() {
 
               <div>
                 <label className="block text-xs font-medium text-sentinel-dark">
-                  Phone Number (10 digits) *
+                  Phone Number (Optional)
                 </label>
                 <div className="mt-1 relative">
                   <Phone className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
                   <input
                     type="tel"
                     inputMode="numeric"
-                    required
-                    minLength={10}
                     maxLength={10}
-                    pattern="[0-9]{10}"
                     value={formData.phone_number}
                     onChange={(e) => {
                       const digitsOnly = e.target.value
