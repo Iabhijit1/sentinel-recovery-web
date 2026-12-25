@@ -66,6 +66,10 @@ export default function Bills() {
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const [minAmount, setMinAmount] = useState("");
+  const [maxAmount, setMaxAmount] = useState("");
   const [pagination, setPagination] = useState({ total: 0, page: 1, totalPages: 1 });
   const [pageLimit, setPageLimit] = useState(10);
 
@@ -173,6 +177,15 @@ export default function Bills() {
 
   const hasFetched = useRef(false);
 
+  const hasActiveFilters = Boolean(
+    searchQuery.trim() ||
+      statusFilter ||
+      dateFrom ||
+      dateTo ||
+      minAmount !== "" ||
+      maxAmount !== ""
+  );
+
   const scrollToTop = () => {
     const mainEl = document.querySelector("main");
     if (mainEl) mainEl.scrollTo({ top: 0, behavior: "instant" });
@@ -227,13 +240,27 @@ export default function Bills() {
     q = searchQuery,
     status = statusFilter,
     page = 1,
-    limit = pageLimit
+    limit = pageLimit,
+    rangeFilters = {
+      date_from: dateFrom,
+      date_to: dateTo,
+      min_amount: minAmount,
+      max_amount: maxAmount,
+    }
   ) => {
     setLoading(true);
     try {
       const params = { page, limit };
       if (q.trim()) params.q = q.trim();
       if (status) params.status = status;
+      if (rangeFilters.date_from) params.date_from = rangeFilters.date_from;
+      if (rangeFilters.date_to) params.date_to = rangeFilters.date_to;
+      if (rangeFilters.min_amount !== "" && rangeFilters.min_amount !== null) {
+        params.min_amount = Number(rangeFilters.min_amount);
+      }
+      if (rangeFilters.max_amount !== "" && rangeFilters.max_amount !== null) {
+        params.max_amount = Number(rangeFilters.max_amount);
+      }
 
       const res = await billAPI.search(params);
       const list = res.data.bills || res.data.data || [];
@@ -250,7 +277,15 @@ export default function Bills() {
       setPagination({ total, page: currentPage, totalPages });
       setPageError("");
     } catch (err) {
-      if (q.trim() || status) {
+      const anyFilterSet = Boolean(
+        q.trim() ||
+          status ||
+          rangeFilters.date_from ||
+          rangeFilters.date_to ||
+          rangeFilters.min_amount !== "" ||
+          rangeFilters.max_amount !== ""
+      );
+      if (anyFilterSet) {
         setPageError(
           err.response?.data?.message || "Failed to load bills. Please try again."
         );
@@ -282,15 +317,20 @@ export default function Bills() {
   useEffect(() => {
     if (hasFetched.current) return;
     hasFetched.current = true;
-    fetchBills("", "", 1, 10);
+    fetchBills("", "", 1, 10, {
+      date_from: "",
+      date_to: "",
+      min_amount: "",
+      max_amount: "",
+    });
   }, []);
 
   useEffect(() => {
-  const billToOpen = location.state?.openBill;
-  if (!billToOpen) return;
-  openBillDetails(billToOpen);
-  window.history.replaceState({}, "");
-}, [location.state]);
+    const billToOpen = location.state?.openBill;
+    if (!billToOpen) return;
+    openBillDetails(billToOpen);
+    window.history.replaceState({}, "");
+  }, [location.state]);
 
   // Debounced live backend search for the Customer dropdown in Create Bill modal
   useEffect(() => {
@@ -474,19 +514,67 @@ export default function Bills() {
     setCustomerDropdownOpen(true);
   };
 
+  const validateRangeFilters = () => {
+    if (dateFrom && dateTo && dateFrom > dateTo) {
+      setPageError("From Date cannot be later than To Date.");
+      return false;
+    }
+
+    if (minAmount !== "" && Number(minAmount) < 0) {
+      setPageError("Minimum amount must be 0 or greater.");
+      return false;
+    }
+
+    if (maxAmount !== "" && Number(maxAmount) < 0) {
+      setPageError("Maximum amount must be 0 or greater.");
+      return false;
+    }
+
+    if (
+      minAmount !== "" &&
+      maxAmount !== "" &&
+      Number(minAmount) > Number(maxAmount)
+    ) {
+      setPageError("Minimum amount cannot be greater than Maximum amount.");
+      return false;
+    }
+
+    setPageError("");
+    return true;
+  };
+
   const handleSearchSubmit = (e) => {
     e.preventDefault();
+    if (!validateRangeFilters()) return;
     fetchBills(searchQuery, statusFilter, 1, pageLimit);
   };
 
   const handleStatusChange = (newStatus) => {
     setStatusFilter(newStatus);
+    if (!validateRangeFilters()) return;
     fetchBills(searchQuery, newStatus, 1, pageLimit);
+  };
+
+  const handleResetFilters = () => {
+    setSearchQuery("");
+    setStatusFilter("");
+    setDateFrom("");
+    setDateTo("");
+    setMinAmount("");
+    setMaxAmount("");
+    setPageError("");
+    fetchBills("", "", 1, pageLimit, {
+      date_from: "",
+      date_to: "",
+      min_amount: "",
+      max_amount: "",
+    });
   };
 
   const handleLimitChange = (e) => {
     const newLimit = Number(e.target.value);
     setPageLimit(newLimit);
+    if (!validateRangeFilters()) return;
     fetchBills(searchQuery, statusFilter, 1, newLimit);
   };
 
@@ -2373,52 +2461,125 @@ export default function Bills() {
         </div>
       )}
 
-      {/* Search & Filter Bar */}
-      <div className="flex flex-col md:flex-row gap-3">
-        <form onSubmit={handleSearchSubmit} className="flex flex-1 gap-2">
-          <div className="relative flex-1 max-w-md">
+      {/* Search & Filter Bar (Query, Status, Date Range, Amount Range) */}
+      <form
+        onSubmit={handleSearchSubmit}
+        className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm space-y-3"
+      >
+        <div className="flex flex-col md:flex-row gap-3">
+          <div className="relative flex-1">
             <Search className="h-4 w-4 text-gray-400 absolute left-3 top-3" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search by bill number or customer name..."
+              placeholder="Search by bill number, customer name, phone, or email..."
               className="pl-10 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
             />
           </div>
-          <button
-            type="submit"
-            className="px-4 py-2 rounded-lg bg-sentinel-dark text-white text-sm font-medium hover:bg-gray-800 cursor-pointer"
-          >
-            Search
-          </button>
-          {(searchQuery || statusFilter) && (
-            <button
-              type="button"
-              onClick={() => {
-                setSearchQuery("");
-                setStatusFilter("");
-                fetchBills("", "", 1, pageLimit);
-              }}
-              className="px-3 py-2 rounded-lg border border-gray-300 bg-white text-sm text-gray-600 hover:bg-gray-50 cursor-pointer"
-            >
-              Reset
-            </button>
-          )}
-        </form>
 
-        {/* Status Filter */}
-        <select
-          value={statusFilter}
-          onChange={(e) => handleStatusChange(e.target.value)}
-          className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-sentinel-dark focus:border-sentinel-orange focus:outline-none"
-        >
-          <option value="">All Payment Statuses</option>
-          <option value="pending">Pending</option>
-          <option value="partially_paid">Partially Paid</option>
-          <option value="paid">Paid</option>
-        </select>
-      </div>
+          <select
+            value={statusFilter}
+            onChange={(e) => handleStatusChange(e.target.value)}
+            className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-sentinel-dark focus:border-sentinel-orange focus:outline-none"
+          >
+            <option value="">All Payment Statuses</option>
+            <option value="pending">Pending</option>
+            <option value="partially_paid">Partially Paid</option>
+            <option value="paid">Paid</option>
+          </select>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="submit"
+              className="px-4 py-2 rounded-lg bg-sentinel-dark text-white text-sm font-medium hover:bg-gray-800 cursor-pointer"
+            >
+              Apply
+            </button>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                className="px-3 py-2 rounded-lg border border-gray-300 bg-white text-sm text-gray-600 hover:bg-gray-50 cursor-pointer"
+              >
+                Reset
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Date Range & Amount Range */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-gray-100">
+          <div>
+            <label className="block text-[11px] font-medium text-gray-600 mb-1">
+              From Date
+            </label>
+            <div className="relative">
+              <Calendar className="h-3.5 w-3.5 text-gray-400 absolute left-2.5 top-2.5 pointer-events-none" />
+              <input
+                type="date"
+                max={dateTo || todayDate}
+                value={dateFrom}
+                onChange={(e) => setDateFrom(e.target.value)}
+                className="pl-8 w-full rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs text-sentinel-dark focus:border-sentinel-orange focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-medium text-gray-600 mb-1">
+              To Date
+            </label>
+            <div className="relative">
+              <Calendar className="h-3.5 w-3.5 text-gray-400 absolute left-2.5 top-2.5 pointer-events-none" />
+              <input
+                type="date"
+                min={dateFrom || undefined}
+                max={todayDate}
+                value={dateTo}
+                onChange={(e) => setDateTo(e.target.value)}
+                className="pl-8 w-full rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs text-sentinel-dark focus:border-sentinel-orange focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-medium text-gray-600 mb-1">
+              Min Amount (₹)
+            </label>
+            <div className="relative">
+              <IndianRupee className="h-3.5 w-3.5 text-gray-400 absolute left-2.5 top-2.5 pointer-events-none" />
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={minAmount}
+                onChange={(e) => setMinAmount(e.target.value)}
+                placeholder="0"
+                className="pl-8 w-full rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs text-sentinel-dark focus:border-sentinel-orange focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-medium text-gray-600 mb-1">
+              Max Amount (₹)
+            </label>
+            <div className="relative">
+              <IndianRupee className="h-3.5 w-3.5 text-gray-400 absolute left-2.5 top-2.5 pointer-events-none" />
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={maxAmount}
+                onChange={(e) => setMaxAmount(e.target.value)}
+                placeholder="Any"
+                className="pl-8 w-full rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs text-sentinel-dark focus:border-sentinel-orange focus:outline-none"
+              />
+            </div>
+          </div>
+        </div>
+      </form>
 
       {/* Bills Table (Full Row Clickable) */}
       <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
@@ -2428,7 +2589,14 @@ export default function Bills() {
           </div>
         ) : bills.length === 0 ? (
           <div className="p-8 text-center text-sm text-gray-500">
-            No bills found. Click <strong>Create Bill</strong> to record an invoice.
+            No bills found.{" "}
+            {hasActiveFilters ? (
+              <span>Try adjusting or resetting your filters.</span>
+            ) : (
+              <span>
+                Click <strong>Create Bill</strong> to record an invoice.
+              </span>
+            )}
           </div>
         ) : (
           <div className="overflow-x-auto">
