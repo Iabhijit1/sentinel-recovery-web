@@ -25,7 +25,7 @@ const DATE_ONLY_FIELDS = new Set([
   "document_date",
 ]);
 const DATETIME_FIELDS = new Set(["created_at", "updated_at", "changed_at"]);
-const HIDDEN_FIELDS = new Set(["s3_key"]);
+const HIDDEN_FIELDS = new Set(["s3_key", "id"]);
 
 const formatLabel = (key) =>
   key
@@ -67,6 +67,71 @@ const formatValue = (key, val) => {
   if (typeof val === "boolean") return val ? "Yes" : "No";
   if (typeof val === "object") return JSON.stringify(val);
   return String(val);
+};
+
+const parseJsonObject = (raw) => {
+  if (!raw) return {};
+  if (typeof raw === "object") return raw;
+  if (typeof raw === "string") {
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+  return {};
+};
+
+const getBillNumber = (log, billNumberById = {}) => {
+  if (!log) return "";
+  const newObj = parseJsonObject(log.new_data);
+  const oldObj = parseJsonObject(log.old_data);
+  const linkedBillId =
+    (log.entity_type || "").toLowerCase() === "bill"
+      ? log.entity_id
+      : log.bill_id ?? newObj.bill_id ?? oldObj.bill_id;
+
+  return (
+    log.bill_number ||
+    log.bill?.bill_number ||
+    log.bill_no ||
+    newObj.bill_number ||
+    oldObj.bill_number ||
+    (linkedBillId != null ? billNumberById[String(linkedBillId)] : "") ||
+    ""
+  );
+};
+
+const getRecordDisplay = (log, billNumberById = {}) => {
+  if (!log) return { primary: "—", secondary: "" };
+  const type = (log.entity_type || "").toLowerCase();
+  const label = type ? type.charAt(0).toUpperCase() + type.slice(1) : "Record";
+  const billNumber = getBillNumber(log, billNumberById);
+
+  if (
+    type === "bill" ||
+    type === "payment" ||
+    type === "visit" ||
+    type === "document"
+  ) {
+    return {
+      primary: label,
+      secondary: billNumber ? `Bill No. ${billNumber}` : "",
+    };
+  }
+
+  if (type === "customer" || type === "user") {
+    return {
+      primary: label,
+      secondary: "",
+    };
+  }
+
+  return {
+    primary: label,
+    secondary: billNumber ? `Bill No. ${billNumber}` : "",
+  };
 };
 
 const getTodayLocalDate = () => {
@@ -252,27 +317,52 @@ export default function ActivityLogs() {
     );
   };
 
-  const formatDataPreview = (data) => {
-    if (!data || (typeof data === "object" && Object.keys(data).length === 0)) {
-      return "—";
+  const billNumberById = {};
+  logs.forEach((l) => {
+    if ((l.entity_type || "").toLowerCase() !== "bill") return;
+    const newObj = parseJsonObject(l.new_data);
+    const oldObj = parseJsonObject(l.old_data);
+    const bn =
+      l.bill_number ||
+      l.bill?.bill_number ||
+      l.bill_no ||
+      newObj.bill_number ||
+      oldObj.bill_number;
+    if (l.entity_id != null && bn) {
+      billNumberById[String(l.entity_id)] = bn;
     }
-    if (typeof data === "string") return data;
-    return Object.entries(data)
+  });
+
+  const formatDataPreview = (data, hasExternalBillNumber = false) => {
+    if (!data) return "—";
+    const obj = parseJsonObject(data);
+    if (typeof data === "string" && Object.keys(obj).length === 0) return data;
+    const hideBillId = hasExternalBillNumber || "bill_number" in obj;
+    const entries = Object.entries(obj).filter(
+      ([k]) => !HIDDEN_FIELDS.has(k) && !(k === "bill_id" && hideBillId)
+    );
+    if (entries.length === 0) return "—";
+    return entries
       .slice(0, 2)
       .map(([k, v]) => `${k}: ${v ?? "null"}`)
       .join(", ");
   };
 
-  const renderDiffTable = (oldData, newData) => {
-    const oldObj = oldData && typeof oldData === "object" ? oldData : {};
-    const newObj = newData && typeof newData === "object" ? newData : {};
+  const renderDiffTable = (oldData, newData, hasExternalBillNumber = false) => {
+    const oldObj = parseJsonObject(oldData);
+    const newObj = parseJsonObject(newData);
 
     const oldS3 = oldObj.s3_key;
     const newS3 = newObj.s3_key;
 
-    const allKeys = Array.from(
+    const allRawKeys = Array.from(
       new Set([...Object.keys(oldObj), ...Object.keys(newObj)])
-    ).filter((k) => !HIDDEN_FIELDS.has(k));
+    );
+    const hideBillId =
+      hasExternalBillNumber || allRawKeys.includes("bill_number");
+    const allKeys = allRawKeys.filter(
+      (k) => !HIDDEN_FIELDS.has(k) && !(k === "bill_id" && hideBillId)
+    );
 
     const sortedKeys = [...allKeys].sort((a, b) => {
       const aChanged =
@@ -389,6 +479,13 @@ export default function ActivityLogs() {
       </div>
     );
   };
+
+  const selectedRecord = selectedLog
+    ? getRecordDisplay(selectedLog, billNumberById)
+    : null;
+  const selectedHasBillNumber = selectedLog
+    ? Boolean(getBillNumber(selectedLog, billNumberById))
+    : false;
 
   return (
     <div className="space-y-6">
@@ -562,55 +659,62 @@ export default function ActivityLogs() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-200">
-                {logs.map((log) => (
-                  <tr key={log.id} className="hover:bg-gray-50">
-                    <td className="py-3 px-4 whitespace-nowrap text-gray-600">
-                      {log.changed_at
-                        ? new Date(log.changed_at).toLocaleString("en-IN")
-                        : "—"}
-                    </td>
-                    <td className="py-3 px-4 whitespace-nowrap">
-                      {getActionBadge(log.action)}
-                    </td>
-                    <td className="py-3 px-4 whitespace-nowrap">
-                      <span className="capitalize font-semibold text-sentinel-dark">
-                        {log.entity_type}
-                      </span>{" "}
-                      <span className="font-mono text-gray-500">
-                        #{log.entity_id}
-                      </span>
-                    </td>
-                    <td className="py-3 px-4">
-                      <div className="font-medium text-sentinel-dark">
-                        {log.modified_by || `User #${log.changed_by}`}
-                      </div>
-                      {log.modified_by_email && (
-                        <div className="text-[11px] text-gray-400">
-                          {log.modified_by_email}
+                {logs.map((log) => {
+                  const recDisplay = getRecordDisplay(log, billNumberById);
+                  const hasBillNo = Boolean(getBillNumber(log, billNumberById));
+
+                  return (
+                    <tr key={log.id} className="hover:bg-gray-50">
+                      <td className="py-3 px-4 whitespace-nowrap text-gray-600">
+                        {log.changed_at
+                          ? new Date(log.changed_at).toLocaleString("en-IN")
+                          : "—"}
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        {getActionBadge(log.action)}
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <div className="font-semibold text-sentinel-dark">
+                          {recDisplay.primary}
                         </div>
-                      )}
-                    </td>
-                    <td className="py-3 px-4 text-gray-500 font-mono text-[11px] max-w-[180px] truncate">
-                      {formatDataPreview(log.old_data)}
-                    </td>
-                    <td className="py-3 px-4 text-gray-700 font-mono text-[11px] max-w-[180px] truncate">
-                      {formatDataPreview(log.new_data)}
-                    </td>
-                    <td className="py-3 px-4 text-right whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setModalFileError("");
-                          setSelectedLog(log);
-                        }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-[11px] font-semibold text-sentinel-dark cursor-pointer"
-                      >
-                        <Eye className="h-3.5 w-3.5 text-sentinel-orange" />
-                        <span>Compare</span>
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                        {recDisplay.secondary && (
+                          <div className="text-[11px] text-gray-500 font-mono">
+                            {recDisplay.secondary}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-3 px-4">
+                        <div className="font-medium text-sentinel-dark">
+                          {log.modified_by || "—"}
+                        </div>
+                        {log.modified_by_email && (
+                          <div className="text-[11px] text-gray-400">
+                            {log.modified_by_email}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 text-gray-500 font-mono text-[11px] max-w-[180px] truncate">
+                        {formatDataPreview(log.old_data, hasBillNo)}
+                      </td>
+                      <td className="py-3 px-4 text-gray-700 font-mono text-[11px] max-w-[180px] truncate">
+                        {formatDataPreview(log.new_data, hasBillNo)}
+                      </td>
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setModalFileError("");
+                            setSelectedLog(log);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-[11px] font-semibold text-sentinel-dark cursor-pointer"
+                        >
+                          <Eye className="h-3.5 w-3.5 text-sentinel-orange" />
+                          <span>Compare</span>
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -682,20 +786,24 @@ export default function ActivityLogs() {
       </div>
 
       {/* Before / After Comparison Modal */}
-      {selectedLog && (
+      {selectedLog && selectedRecord && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-xl border border-gray-200 shadow-lg max-w-2xl w-full p-6 max-h-[85vh] flex flex-col">
             <div className="flex items-center justify-between border-b border-gray-200 pb-3 mb-4 shrink-0">
               <div>
-                <div className="flex items-center gap-2">
-                  <h3 className="text-base font-bold text-sentinel-dark capitalize">
-                    {selectedLog.entity_type} #{selectedLog.entity_id}
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="text-base font-bold text-sentinel-dark">
+                    {selectedRecord.primary}
                   </h3>
                   {getActionBadge(selectedLog.action)}
                 </div>
+                {selectedRecord.secondary && (
+                  <p className="text-xs font-mono text-gray-600 mt-0.5">
+                    {selectedRecord.secondary}
+                  </p>
+                )}
                 <p className="text-[11px] text-gray-500 mt-0.5">
-                  By {selectedLog.modified_by || `User #${selectedLog.changed_by}`}{" "}
-                  •{" "}
+                  By {selectedLog.modified_by || "—"} •{" "}
                   {selectedLog.changed_at
                     ? new Date(selectedLog.changed_at).toLocaleString("en-IN")
                     : "—"}
@@ -718,7 +826,11 @@ export default function ActivityLogs() {
             )}
 
             <div className="overflow-y-auto">
-              {renderDiffTable(selectedLog.old_data, selectedLog.new_data)}
+              {renderDiffTable(
+                selectedLog.old_data,
+                selectedLog.new_data,
+                selectedHasBillNumber
+              )}
             </div>
           </div>
         </div>

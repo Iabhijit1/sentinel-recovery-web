@@ -31,6 +31,8 @@ import {
   Paperclip,
   Trash2,
   History,
+  FileSpreadsheet,
+  Download,
 } from "lucide-react";
 import {
   customerAPI,
@@ -55,6 +57,61 @@ const PAYMENT_MODES = [
 ];
 
 const PAGE_LIMIT_OPTIONS = [10, 25, 50, 75, 100];
+
+const EMPTY_ADDRESS = {
+  address_line1: "",
+  address_line2: "",
+  city: "",
+  state: "",
+  pincode: "",
+  country: "",
+};
+
+const parseCustomerAddress = (rawAddr) => {
+  if (!rawAddr) return { ...EMPTY_ADDRESS };
+  let obj = rawAddr;
+  if (typeof rawAddr === "string") {
+    try {
+      obj = JSON.parse(rawAddr);
+    } catch {
+      return { ...EMPTY_ADDRESS, address_line1: rawAddr };
+    }
+  }
+  if (!obj || typeof obj !== "object") return { ...EMPTY_ADDRESS };
+  return {
+    address_line1: obj.address_line1 || "",
+    address_line2: obj.address_line2 || "",
+    city: obj.city || "",
+    state: obj.state || "",
+    pincode: obj.pincode || "",
+    country: obj.country || "",
+  };
+};
+
+const buildAddressPayload = (addr) => {
+  const cleaned = {
+    address_line1: (addr?.address_line1 || "").trim(),
+    address_line2: (addr?.address_line2 || "").trim(),
+    city: (addr?.city || "").trim(),
+    state: (addr?.state || "").trim(),
+    pincode: (addr?.pincode || "").trim(),
+    country: (addr?.country || "").trim(),
+  };
+  const hasAnyValue = Object.values(cleaned).some(Boolean);
+  return hasAnyValue ? cleaned : null;
+};
+
+const formatAddressLines = (rawAddr) => {
+  const a = parseCustomerAddress(rawAddr);
+  const line1 = [a.address_line1, a.address_line2].filter(Boolean).join(", ");
+  const cityState = [a.city, a.state].filter(Boolean).join(", ");
+  const cityStatePin =
+    cityState && a.pincode
+      ? `${cityState} - ${a.pincode}`
+      : cityState || a.pincode;
+  const line2 = [cityStatePin, a.country].filter(Boolean).join(", ");
+  return [line1, line2].filter(Boolean);
+};
 
 const getTodayLocalDate = () => {
   const now = new Date();
@@ -94,6 +151,8 @@ export default function Customers() {
     contact_person_name: "",
     email: "",
     phone_number: "",
+    gst_number: "",
+    address: { ...EMPTY_ADDRESS },
   });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -106,9 +165,21 @@ export default function Customers() {
     contact_person_name: "",
     email: "",
     phone_number: "",
+    gst_number: "",
+    address: { ...EMPTY_ADDRESS },
   });
   const [updatingCustomer, setUpdatingCustomer] = useState(false);
   const [editCustomerError, setEditCustomerError] = useState("");
+
+  // Export Customer Ledger (Excel) Modal State
+  const [ledgerCustomer, setLedgerCustomer] = useState(null);
+  const [ledgerFilters, setLedgerFilters] = useState({
+    status: "all",
+    date_from: "",
+    date_to: "",
+  });
+  const [exportingLedger, setExportingLedger] = useState(false);
+  const [ledgerError, setLedgerError] = useState("");
 
   // Selected Customer Detail & Bill Detail Page State
   const [viewingCustomer, setViewingCustomer] = useState(null);
@@ -362,6 +433,8 @@ export default function Customers() {
 
     const trimmedEmail = formData.email.trim();
     const trimmedPhone = formData.phone_number.trim();
+    const trimmedGst = formData.gst_number.trim().toUpperCase();
+    const addressPayload = buildAddressPayload(formData.address);
 
     if (trimmedPhone && !/^\d{10}$/.test(trimmedPhone)) {
       setError("Phone number must be exactly 10 digits.");
@@ -377,6 +450,8 @@ export default function Customers() {
       };
       if (trimmedEmail) payload.email = trimmedEmail;
       if (trimmedPhone) payload.phone_number = trimmedPhone;
+      if (trimmedGst) payload.gst_number = trimmedGst;
+      if (addressPayload) payload.address = addressPayload;
 
       const res = await customerAPI.create(payload);
 
@@ -386,6 +461,8 @@ export default function Customers() {
         contact_person_name: "",
         email: "",
         phone_number: "",
+        gst_number: "",
+        address: { ...EMPTY_ADDRESS },
       });
       setShowModal(false);
       fetchCustomers(searchQuery, 1, pageLimit);
@@ -408,6 +485,8 @@ export default function Customers() {
       contact_person_name: cust.contact_person_name || "",
       email: cust.email || "",
       phone_number: cust.phone_number || "",
+      gst_number: cust.gst_number || "",
+      address: parseCustomerAddress(cust.address),
     });
   };
 
@@ -422,6 +501,11 @@ export default function Customers() {
     const trimmedContact = editCustomerForm.contact_person_name.trim();
     const trimmedEmail = editCustomerForm.email.trim();
     const trimmedPhone = editCustomerForm.phone_number.trim();
+    const trimmedGst = editCustomerForm.gst_number.trim().toUpperCase();
+    const newAddress = buildAddressPayload(editCustomerForm.address);
+    const oldAddress = buildAddressPayload(
+      parseCustomerAddress(editingCustomer.address)
+    );
 
     if (trimmedName !== (editingCustomer.customer_name || "").trim()) {
       if (!trimmedName) {
@@ -449,6 +533,14 @@ export default function Customers() {
         return;
       }
       payload.phone_number = trimmedPhone || null;
+    }
+
+    if (trimmedGst !== (editingCustomer.gst_number || "").trim().toUpperCase()) {
+      payload.gst_number = trimmedGst || null;
+    }
+
+    if (JSON.stringify(newAddress) !== JSON.stringify(oldAddress)) {
+      payload.address = newAddress;
     }
 
     if (Object.keys(payload).length === 0) {
@@ -484,6 +576,128 @@ export default function Customers() {
       );
     } finally {
       setUpdatingCustomer(false);
+    }
+  };
+
+  // EXPORT CUSTOMER LEDGER (EXCEL) HANDLERS
+  const openLedgerModal = (cust) => {
+    setLedgerError("");
+    setLedgerFilters({
+      status: "all",
+      date_from: "",
+      date_to: "",
+    });
+    setLedgerCustomer(cust);
+  };
+
+  const closeLedgerModal = () => {
+    if (exportingLedger) return;
+    setLedgerCustomer(null);
+    setLedgerError("");
+  };
+
+  const extractLedgerFilename = (disposition, customerName) => {
+    if (disposition) {
+      const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+      if (utf8Match?.[1]) {
+        return decodeURIComponent(utf8Match[1].trim());
+      }
+      const basicMatch = disposition.match(/filename="?([^";]+)"?/i);
+      if (basicMatch?.[1]) {
+        return basicMatch[1].trim();
+      }
+    }
+    const safeName = (customerName || "Customer")
+      .trim()
+      .replace(/[^a-zA-Z0-9_-]+/g, "_")
+      .replace(/^_+|_+$/g, "");
+    return `Customer_Ledger_${safeName || "Customer"}.xlsx`;
+  };
+
+  const handleExportLedger = async (e) => {
+    e.preventDefault();
+    if (!ledgerCustomer) return;
+
+    setLedgerError("");
+
+        if (ledgerFilters.date_from && ledgerFilters.date_from > todayDate) {
+      setLedgerError("From Date cannot be in the future.");
+      return;
+    }
+
+    if (ledgerFilters.date_to && ledgerFilters.date_to > todayDate) {
+      setLedgerError("To Date cannot be in the future.");
+      return;
+    }
+
+    if (
+      ledgerFilters.date_from &&
+      ledgerFilters.date_to &&
+      ledgerFilters.date_from > ledgerFilters.date_to
+    ) {
+      setLedgerError("From Date cannot be later than To Date.");
+      return;
+    }
+
+
+    const params = {};
+    if (ledgerFilters.status) params.status = ledgerFilters.status;
+    if (ledgerFilters.date_from) params.date_from = ledgerFilters.date_from;
+    if (ledgerFilters.date_to) params.date_to = ledgerFilters.date_to;
+
+    setExportingLedger(true);
+    try {
+      const res = await customerAPI.exportLedger(ledgerCustomer.id, params);
+      const contentType = res.headers?.["content-type"] || "";
+
+      // Guard against JSON errors returned with a 200 status
+      if (contentType.includes("application/json")) {
+        const text = await res.data.text();
+        const parsed = JSON.parse(text);
+        setLedgerError(
+          parsed?.message || "Unable to generate customer ledger Excel file."
+        );
+        return;
+      }
+
+      const filename = extractLedgerFilename(
+        res.headers?.["content-disposition"],
+        ledgerCustomer.customer_name
+      );
+
+      const blob = new Blob([res.data], {
+        type:
+          contentType ||
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      });
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.setAttribute("download", filename);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+
+      setLedgerCustomer(null);
+      setDetailSuccessMsg(`Downloaded ${filename}`);
+    } catch (err) {
+      let msg = "Unable to generate customer ledger Excel file.";
+      const data = err?.response?.data;
+      if (data instanceof Blob) {
+        try {
+          const text = await data.text();
+          const parsed = JSON.parse(text);
+          if (parsed?.message) msg = parsed.message;
+        } catch {
+          // Keep default error message
+        }
+      } else if (data?.message) {
+        msg = data.message;
+      }
+      setLedgerError(msg);
+    } finally {
+      setExportingLedger(false);
     }
   };
 
@@ -1381,7 +1595,7 @@ export default function Customers() {
 
     return (
       <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-        <div className="bg-white rounded-xl border border-gray-200 shadow-lg max-w-md w-full p-6">
+        <div className="bg-white rounded-xl border border-gray-200 shadow-lg max-w-lg w-full p-6 max-h-[90vh] overflow-y-auto">
           <div className="flex items-center justify-between border-b border-gray-200 pb-3 mb-4">
             <h3 className="text-base font-bold text-sentinel-dark">
               Edit Customer #{editingCustomer.id}
@@ -1490,6 +1704,130 @@ export default function Customers() {
               </div>
             </div>
 
+            <div>
+              <label className="block text-xs font-medium text-sentinel-dark">
+                GST Number (Optional)
+              </label>
+              <div className="mt-1 relative">
+                <Hash className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  maxLength={15}
+                  value={editCustomerForm.gst_number}
+                  onChange={(e) =>
+                    setEditCustomerForm({
+                      ...editCustomerForm,
+                      gst_number: e.target.value.toUpperCase(),
+                    })
+                  }
+                  placeholder="e.g. 18ABCDE1234F1Z5"
+                  className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm font-mono uppercase focus:border-sentinel-orange focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="pt-1 border-t border-gray-100 space-y-3">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-sentinel-dark">
+                <MapPin className="h-3.5 w-3.5 text-sentinel-orange" />
+                <span>Address (Optional)</span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input
+                  type="text"
+                  value={editCustomerForm.address.address_line1}
+                  onChange={(e) =>
+                    setEditCustomerForm({
+                      ...editCustomerForm,
+                      address: {
+                        ...editCustomerForm.address,
+                        address_line1: e.target.value,
+                      },
+                    })
+                  }
+                  placeholder="Address Line 1 (e.g. GS Road)"
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={editCustomerForm.address.address_line2}
+                  onChange={(e) =>
+                    setEditCustomerForm({
+                      ...editCustomerForm,
+                      address: {
+                        ...editCustomerForm.address,
+                        address_line2: e.target.value,
+                      },
+                    })
+                  }
+                  placeholder="Address Line 2 (e.g. Near ABC Mall)"
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={editCustomerForm.address.city}
+                  onChange={(e) =>
+                    setEditCustomerForm({
+                      ...editCustomerForm,
+                      address: {
+                        ...editCustomerForm.address,
+                        city: e.target.value,
+                      },
+                    })
+                  }
+                  placeholder="City (e.g. Guwahati)"
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={editCustomerForm.address.state}
+                  onChange={(e) =>
+                    setEditCustomerForm({
+                      ...editCustomerForm,
+                      address: {
+                        ...editCustomerForm.address,
+                        state: e.target.value,
+                      },
+                    })
+                  }
+                  placeholder="State (e.g. Assam)"
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
+                />
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={editCustomerForm.address.pincode}
+                  onChange={(e) =>
+                    setEditCustomerForm({
+                      ...editCustomerForm,
+                      address: {
+                        ...editCustomerForm.address,
+                        pincode: e.target.value.replace(/\D/g, "").slice(0, 6),
+                      },
+                    })
+                  }
+                  placeholder="Pincode (e.g. 781005)"
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={editCustomerForm.address.country}
+                  onChange={(e) =>
+                    setEditCustomerForm({
+                      ...editCustomerForm,
+                      address: {
+                        ...editCustomerForm.address,
+                        country: e.target.value,
+                      },
+                    })
+                  }
+                  placeholder="Country (e.g. India)"
+                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
+                />
+              </div>
+            </div>
+
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
@@ -1504,6 +1842,146 @@ export default function Customers() {
                 className="px-4 py-2 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
               >
                 {updatingCustomer ? "Updating..." : "Save Changes"}
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    );
+  };
+
+  // SHARED EXPORT CUSTOMER LEDGER MODAL
+  const renderLedgerModal = () => {
+    if (!ledgerCustomer) return null;
+
+    return (
+      <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+        <div className="bg-white rounded-xl border border-gray-200 shadow-lg max-w-md w-full p-6">
+          <div className="flex items-center justify-between border-b border-gray-200 pb-3 mb-4">
+            <div>
+              <h3 className="text-base font-bold text-sentinel-dark flex items-center gap-2">
+                <FileSpreadsheet className="h-4 w-4 text-green-700" />
+                <span>Export Customer Ledger</span>
+              </h3>
+              <p className="text-[11px] text-gray-500 mt-0.5">
+                {ledgerCustomer.customer_name} • Downloads Excel (.xlsx) with Ledger & Visit sheets
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={closeLedgerModal}
+              disabled={exportingLedger}
+              className="text-gray-400 hover:text-gray-600 cursor-pointer"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+
+          {ledgerError && (
+            <div className="mb-4 p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{ledgerError}</span>
+            </div>
+          )}
+
+          <form onSubmit={handleExportLedger} className="space-y-4">
+            <div>
+              <label className="block text-xs font-medium text-sentinel-dark">
+                Payment Status
+              </label>
+              <select
+                value={ledgerFilters.status}
+                onChange={(e) =>
+                  setLedgerFilters({ ...ledgerFilters, status: e.target.value })
+                }
+                className="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+              >
+                <option value="all">All Bills</option>
+                <option value="pending">Pending Only</option>
+                <option value="partially_paid">Partially Paid Only</option>
+                <option value="paid">Paid Only</option>
+              </select>
+            </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-sentinel-dark">
+                  From Date (Optional)
+                </label>
+                <div className="mt-1 relative">
+                  <Calendar className="h-4 w-4 text-gray-400 absolute left-3 top-2.5 pointer-events-none" />
+                  <input
+                    type="date"
+                    max={
+                      ledgerFilters.date_to && ledgerFilters.date_to < todayDate
+                        ? ledgerFilters.date_to
+                        : todayDate
+                    }
+                    value={ledgerFilters.date_from}
+                    onChange={(e) =>
+                      setLedgerFilters({
+                        ...ledgerFilters,
+                        date_from: e.target.value,
+                      })
+                    }
+                    className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-sentinel-dark">
+                  To Date (Optional)
+                </label>
+                <div className="mt-1 relative">
+                  <Calendar className="h-4 w-4 text-gray-400 absolute left-3 top-2.5 pointer-events-none" />
+                  <input
+                    type="date"
+                    min={ledgerFilters.date_from || undefined}
+                    max={todayDate}
+                    value={ledgerFilters.date_to}
+                    onChange={(e) =>
+                      setLedgerFilters({
+                        ...ledgerFilters,
+                        date_to: e.target.value,
+                      })
+                    }
+                    className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+
+            <p className="text-[11px] text-gray-500">
+              Leave dates empty to export all active bills for this customer.
+            </p>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={closeLedgerModal}
+                disabled={exportingLedger}
+                className="px-4 py-2 rounded-lg border border-gray-300 text-xs font-medium text-gray-700 hover:bg-gray-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={exportingLedger}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-green-700 hover:bg-green-800 text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+              >
+                {exportingLedger ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>Downloading...</span>
+                  </>
+                ) : (
+                  <>
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Download Excel</span>
+                  </>
+                )}
               </button>
             </div>
           </form>
@@ -2863,6 +3341,7 @@ export default function Customers() {
     ]
       .filter(Boolean)
       .join(" • ");
+    const customerAddressLines = formatAddressLines(viewingCustomer.address);
 
     return (
       <div className="space-y-6">
@@ -2882,12 +3361,12 @@ export default function Customers() {
         </nav>
 
         {/* Top Back Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div className="flex items-center gap-3">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div className="flex items-start gap-3">
             <button
               type="button"
               onClick={handleBackToCustomers}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-xs font-semibold text-sentinel-dark transition cursor-pointer"
+              className="mt-0.5 inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-xs font-semibold text-sentinel-dark transition cursor-pointer shrink-0"
             >
               <ArrowLeft className="h-4 w-4" />
               <span>Back</span>
@@ -2899,10 +3378,30 @@ export default function Customers() {
               <p className="text-xs text-gray-500 mt-0.5">
                 {customerContactMeta || "—"}
               </p>
+              {viewingCustomer.gst_number && (
+                <p className="text-xs text-sentinel-dark mt-1 font-mono">
+                  <span className="font-sans font-semibold text-gray-500">
+                    GSTIN:{" "}
+                  </span>
+                  {viewingCustomer.gst_number}
+                </p>
+              )}
             </div>
           </div>
 
-          <div className="flex items-center gap-2 self-start sm:self-auto">
+          {/* Red Region: Address */}
+          {customerAddressLines.length > 0 && (
+            <div className="lg:mr-auto flex items-start gap-2 text-xs text-gray-600 bg-white border border-gray-200 rounded-lg px-3.5 py-2 max-w-md">
+              <MapPin className="h-4 w-4 text-sentinel-orange shrink-0 mt-0.5" />
+              <div className="leading-relaxed">
+                {customerAddressLines.map((line, idx) => (
+                  <div key={idx}>{line}</div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="flex items-center gap-2 self-start lg:self-auto shrink-0">
             <button
               type="button"
               onClick={() => openEditCustomerModal(viewingCustomer)}
@@ -2911,6 +3410,18 @@ export default function Customers() {
               <Pencil className="h-3.5 w-3.5 text-sentinel-orange" />
               <span>Edit Customer</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => openLedgerModal(viewingCustomer)}
+              title="Export Customer Ledger (Excel)"
+              aria-label="Export Customer Ledger (Excel)"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-gray-300 bg-white hover:bg-green-50 text-xs font-semibold text-green-700 transition cursor-pointer"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+              <span>Export</span>
+            </button>
+
 
             {isAdmin && (
               <button
@@ -3368,6 +3879,7 @@ export default function Customers() {
 
         {renderEditBillModal()}
         {renderEditCustomerModal()}
+        {renderLedgerModal()}
         {renderHistoryModal()}
       </div>
     );
@@ -3599,7 +4111,7 @@ export default function Customers() {
       {/*Customer Modal */}
       {showModal && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-xl border border-gray-200 shadow-lg max-w-md w-full p-6">
+          <div className="bg-white rounded-xl border border-gray-200 shadow-lg max-w-lg w-full p-6 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-gray-200 pb-3 mb-4">
               <h3 className="text-base font-bold text-sentinel-dark">
                 Add New Customer
@@ -3698,6 +4210,130 @@ export default function Customers() {
                     }}
                     placeholder="9876543210"
                     className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-sentinel-dark">
+                  GST Number (Optional)
+                </label>
+                <div className="mt-1 relative">
+                  <Hash className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                  <input
+                    type="text"
+                    maxLength={15}
+                    value={formData.gst_number}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        gst_number: e.target.value.toUpperCase(),
+                      })
+                    }
+                    placeholder="e.g. 18ABCDE1234F1Z5"
+                    className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm font-mono uppercase focus:border-sentinel-orange focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="pt-1 border-t border-gray-100 space-y-3">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-sentinel-dark">
+                  <MapPin className="h-3.5 w-3.5 text-sentinel-orange" />
+                  <span>Address (Optional)</span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <input
+                    type="text"
+                    value={formData.address.address_line1}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        address: {
+                          ...formData.address,
+                          address_line1: e.target.value,
+                        },
+                      })
+                    }
+                    placeholder="Address Line 1 (e.g. GS Road)"
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={formData.address.address_line2}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        address: {
+                          ...formData.address,
+                          address_line2: e.target.value,
+                        },
+                      })
+                    }
+                    placeholder="Address Line 2 (e.g. Near ABC Mall)"
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={formData.address.city}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        address: {
+                          ...formData.address,
+                          city: e.target.value,
+                        },
+                      })
+                    }
+                    placeholder="City (e.g. Guwahati)"
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={formData.address.state}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        address: {
+                          ...formData.address,
+                          state: e.target.value,
+                        },
+                      })
+                    }
+                    placeholder="State (e.g. Assam)"
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    value={formData.address.pincode}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        address: {
+                          ...formData.address,
+                          pincode: e.target.value.replace(/\D/g, "").slice(0, 6),
+                        },
+                      })
+                    }
+                    placeholder="Pincode (e.g. 781005)"
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={formData.address.country}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        address: {
+                          ...formData.address,
+                          country: e.target.value,
+                        },
+                      })
+                    }
+                    placeholder="Country (e.g. India)"
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
                   />
                 </div>
               </div>

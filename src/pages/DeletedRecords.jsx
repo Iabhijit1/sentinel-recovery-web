@@ -160,6 +160,27 @@ export default function DeletedRecords() {
       maximumFractionDigits: 2,
     }).format(Number(val || 0));
 
+  const billNumberById = {};
+  groups
+    .filter((g) => g.entity_type === "bill")
+    .forEach((g) => {
+      (g.records || []).forEach((b) => {
+        const bId = b.bill_id ?? b.id;
+        if (bId !== undefined && bId !== null && b.bill_number) {
+          billNumberById[String(bId)] = b.bill_number;
+        }
+      });
+    });
+
+  const getBillLabel = (rec) => {
+    const billNumber =
+      rec.bill_number ||
+      rec.bill?.bill_number ||
+      billNumberById[String(rec.bill_id ?? "")];
+    if (billNumber) return `Bill No. ${billNumber}`;
+    return rec.bill_id != null ? `Bill #${rec.bill_id}` : "Bill —";
+  };
+
   const renderRecordSummary = (type, rec) => {
     if (type === "bill") {
       return (
@@ -186,7 +207,8 @@ export default function DeletedRecords() {
             </span>
           </div>
           <div className="text-[11px] text-gray-500">
-            Bill #{rec.bill_id} • Ref: {rec.payment_reference_id || "—"} • Date:{" "}
+            <span className="font-mono">{getBillLabel(rec)}</span> • Ref:{" "}
+            {rec.payment_reference_id || "—"} • Date:{" "}
             {rec.payment_date
               ? new Date(rec.payment_date).toLocaleDateString("en-IN")
               : "—"}
@@ -201,7 +223,7 @@ export default function DeletedRecords() {
             {rec.visitor_person_name || `Visit #${rec.id}`}
           </div>
           <div className="text-[11px] text-gray-500">
-            Bill #{rec.bill_id} • Date:{" "}
+            <span className="font-mono">{getBillLabel(rec)}</span> • Date:{" "}
             {rec.visit_date
               ? new Date(rec.visit_date).toLocaleDateString("en-IN")
               : "—"}
@@ -216,7 +238,7 @@ export default function DeletedRecords() {
           {rec.document_name || rec.original_file_name || `Document #${rec.id}`}
         </div>
         <div className="text-[11px] text-gray-500">
-          Bill #{rec.bill_id} • Date:{" "}
+          <span className="font-mono">{getBillLabel(rec)}</span> • Date:{" "}
           {rec.document_date
             ? new Date(rec.document_date).toLocaleDateString("en-IN")
             : "—"}

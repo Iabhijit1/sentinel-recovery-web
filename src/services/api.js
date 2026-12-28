@@ -63,6 +63,11 @@ export const customerAPI = {
   create: (data) => api.post("/customers/create", data),
   search: (params) => api.get("/customers/search", { params }),
   update: (id, data) => api.patch(`/customers/update/${id}`, data),
+  exportLedger: (customerId, params = {}) =>
+    api.get(`/customers/${customerId}/ledger`, {
+      params,
+      responseType: "blob",
+    }),
 };
 
 // ==================== 3. BILL APIs ====================
