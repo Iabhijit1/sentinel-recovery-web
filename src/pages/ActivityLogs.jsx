@@ -198,11 +198,12 @@ export default function ActivityLogs() {
     try {
       const params = { page, limit };
       if (f.entity_type) params.entity_type = f.entity_type;
-      if (f.entity_id) params.entity_id = Number(f.entity_id);
+      if (f.entity_id) params.entity_id = f.entity_id;
       if (f.action) params.action = f.action;
-      if (f.changed_by) params.changed_by = Number(f.changed_by);
+      if (f.changed_by) params.changed_by = f.changed_by;
       if (f.date_from) params.date_from = f.date_from;
       if (f.date_to) params.date_to = f.date_to;
+
 
       const res = await activityLogAPI.getAll(params);
       const list = res.data.history || res.data.logs || [];
@@ -554,28 +555,26 @@ export default function ActivityLogs() {
 
           <div>
             <label className="block text-[11px] font-medium text-gray-600 mb-1">
-              Record ID
+              Search
             </label>
             <input
-              type="number"
-              min="1"
+              type="text"
               value={entityId}
               onChange={(e) => setEntityId(e.target.value)}
-              placeholder="e.g. 15"
+              placeholder="Bill no or Customer email id"
               className="w-full rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs text-sentinel-dark focus:border-sentinel-orange focus:outline-none"
             />
           </div>
 
           <div>
             <label className="block text-[11px] font-medium text-gray-600 mb-1">
-              User ID
+              Changed by
             </label>
             <input
-              type="number"
-              min="1"
+              type="text"
               value={changedBy}
               onChange={(e) => setChangedBy(e.target.value)}
-              placeholder="e.g. 5"
+              placeholder="Email or name"
               className="w-full rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-xs text-sentinel-dark focus:border-sentinel-orange focus:outline-none"
             />
           </div>
