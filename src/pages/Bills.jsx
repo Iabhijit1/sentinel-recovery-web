@@ -26,6 +26,8 @@ import {
   ArrowLeft,
   MessageSquare,
   User,
+  Trash2,
+  History,
 } from "lucide-react";
 import {
   billAPI,
@@ -33,7 +35,10 @@ import {
   documentAPI,
   paymentAPI,
   visitAPI,
+  adminRecordAPI,
 } from "../services/api";
+import { useAuth } from "../context/AuthContext";
+import RecordHistoryModal from "../components/RecordHistoryModal";
 
 const PAYMENT_MODES = [
   "NEFT",
@@ -59,6 +64,15 @@ const getTodayLocalDate = () => {
 export default function Bills() {
   const navigate = useNavigate();
   const location = useLocation();
+  const { user } = useAuth();
+  const isAdmin = user?.role === "admin";
+  const [deletingKey, setDeletingKey] = useState(null);
+  const [historyModal, setHistoryModal] = useState({
+    isOpen: false,
+    entityType: "",
+    entityId: null,
+    title: "",
+  });
   const todayDate = getTodayLocalDate();
 
   // Bills list & filters
@@ -176,6 +190,14 @@ export default function Bills() {
   const [editDocError, setEditDocError] = useState("");
 
   const hasFetched = useRef(false);
+
+  const openHistoryModal = (entityType, entityId, title) => {
+    setHistoryModal({ isOpen: true, entityType, entityId, title });
+  };
+
+  const closeHistoryModal = () => {
+    setHistoryModal((prev) => ({ ...prev, isOpen: false }));
+  };
 
   const hasActiveFilters = Boolean(
     searchQuery.trim() ||
@@ -1176,6 +1198,48 @@ export default function Bills() {
     }
   };
 
+  const handleSoftDelete = async (entityType, entityId, label) => {
+    if (!isAdmin) return;
+    const extraNote =
+      entityType === "bill"
+        ? "\n\nThis will also soft-delete its linked payments, visits, and documents. You can restore them later from the Recycle Bin."
+        : "\n\nYou can restore it later from the Recycle Bin.";
+
+    if (!window.confirm(`Soft-delete ${label}?${extraNote}`)) return;
+
+    const key = `${entityType}-${entityId}`;
+    setDeletingKey(key);
+
+    try {
+      const res = await adminRecordAPI.softDelete(entityType, entityId);
+      const msg = res.data?.message || `${label} moved to Recycle Bin.`;
+
+      if (entityType === "bill") {
+        handleBackToBills();
+        setSuccessMsg(msg);
+        await fetchBills(searchQuery, statusFilter, pagination.page, pageLimit);
+      } else if (entityType === "payment" && selectedBill) {
+        setPaymentSuccess(msg);
+        await loadPaymentsForBill(getBillId(selectedBill));
+      } else if (entityType === "visit" && selectedBill) {
+        setVisitSuccess(msg);
+        await loadVisitsForBill(getBillId(selectedBill));
+      } else if (entityType === "document" && selectedBill) {
+        setDocSuccess(msg);
+        await loadDocumentsForBill(getBillId(selectedBill));
+      }
+    } catch (err) {
+      const errMsg =
+        err.response?.data?.message || `Unable to delete ${entityType}.`;
+      if (entityType === "payment") setPaymentError(errMsg);
+      else if (entityType === "visit") setVisitError(errMsg);
+      else if (entityType === "document") setDocError(errMsg);
+      else setPageError(errMsg);
+    } finally {
+      setDeletingKey(null);
+    }
+  };
+
   const formatCurrency = (val) => {
     const num = Number(val || 0);
     return new Intl.NumberFormat("en-IN", {
@@ -1419,7 +1483,7 @@ export default function Bills() {
                 {getStatusBadge(selectedBill)}
               </div>
               <p className="text-xs text-gray-500 mt-0.5">
-                Bill ID #{getBillId(selectedBill)} •{" "}
+                Bill No. {selectedBill.bill_number} •{" "}
                 {selectedBill.customer_name || `Customer #${selectedBill.customer_id}`}
               </p>
             </div>
@@ -1445,6 +1509,45 @@ export default function Bills() {
               <Pencil className="h-3.5 w-3.5 text-sentinel-orange" />
               <span>Edit Bill</span>
             </button>
+
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() =>
+                  openHistoryModal(
+                    "bill",
+                    getBillId(selectedBill),
+                    `Bill ${selectedBill.bill_number}`
+                  )
+                }
+                title="View Bill History"
+                className="inline-flex items-center justify-center p-2 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-sentinel-dark transition cursor-pointer"
+              >
+                <History className="h-4 w-4 text-sentinel-orange" />
+              </button>
+            )}
+
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() =>
+                  handleSoftDelete(
+                    "bill",
+                    getBillId(selectedBill),
+                    `Bill ${selectedBill.bill_number}`
+                  )
+                }
+                disabled={deletingKey === `bill-${getBillId(selectedBill)}`}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-red-300 bg-red-50 hover:bg-red-100 text-xs font-semibold text-red-700 transition disabled:opacity-50 cursor-pointer"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>
+                  {deletingKey === `bill-${getBillId(selectedBill)}`
+                    ? "Deleting..."
+                    : "Delete Bill"}
+                </span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -1692,6 +1795,39 @@ export default function Bills() {
                               <Pencil className="h-3 w-3 text-sentinel-orange" />
                               <span>Edit</span>
                             </button>
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openHistoryModal(
+                                    "payment",
+                                    payment.id,
+                                    `Payment #${payment.id}`
+                                  )
+                                }
+                                title="View Payment History"
+                                className="ml-1.5 inline-flex items-center justify-center p-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-sentinel-dark transition cursor-pointer"
+                              >
+                                <History className="h-3.5 w-3.5 text-sentinel-orange" />
+                              </button>
+                            )}
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleSoftDelete(
+                                    "payment",
+                                    payment.id,
+                                    `Payment #${payment.id}`
+                                  )
+                                }
+                                disabled={deletingKey === `payment-${payment.id}`}
+                                className="ml-1.5 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-[11px] font-semibold text-red-700 transition disabled:opacity-50 cursor-pointer"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                                <span>Delete</span>
+                              </button>
+                            )}
                           </td>
                         </tr>
                       ))}
@@ -1799,6 +1935,39 @@ export default function Bills() {
                               <Pencil className="h-3 w-3 text-sentinel-orange" />
                               <span>Edit</span>
                             </button>
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openHistoryModal(
+                                    "visit",
+                                    visit.id,
+                                    `Visit #${visit.id}`
+                                  )
+                                }
+                                title="View Visit History"
+                                className="ml-1.5 inline-flex items-center justify-center p-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-sentinel-dark transition cursor-pointer"
+                              >
+                                <History className="h-3.5 w-3.5 text-sentinel-orange" />
+                              </button>
+                            )}
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleSoftDelete(
+                                    "visit",
+                                    visit.id,
+                                    `Visit #${visit.id}`
+                                  )
+                                }
+                                disabled={deletingKey === `visit-${visit.id}`}
+                                className="ml-1.5 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-[11px] font-semibold text-red-700 transition disabled:opacity-50 cursor-pointer"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                                <span>Delete</span>
+                              </button>
+                            )}
                           </td>
                         </tr>
                       ))}
@@ -1871,6 +2040,23 @@ export default function Bills() {
                                 <span>Edit</span>
                               </button>
 
+                              {isAdmin && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    openHistoryModal(
+                                      "document",
+                                      docId,
+                                      doc.document_name || `Document #${docId}`
+                                    )
+                                  }
+                                  title="View Document History"
+                                  className="inline-flex items-center justify-center p-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-sentinel-dark cursor-pointer"
+                                >
+                                  <History className="h-3.5 w-3.5 text-sentinel-orange" />
+                                </button>
+                              )}
+
                               <button
                                 type="button"
                                 onClick={() => handleViewDocument(doc)}
@@ -1882,6 +2068,24 @@ export default function Bills() {
                                 </span>
                                 <ExternalLink className="h-3.5 w-3.5" />
                               </button>
+
+                              {isAdmin && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleSoftDelete(
+                                      "document",
+                                      docId,
+                                      doc.document_name || `Document #${docId}`
+                                    )
+                                  }
+                                  disabled={deletingKey === `document-${docId}`}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-medium text-red-700 disabled:opacity-50 cursor-pointer"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                  <span>Delete</span>
+                                </button>
+                              )}
                             </div>
                           </li>
                         );
@@ -2401,6 +2605,14 @@ export default function Bills() {
         )}
 
         {renderEditBillModal()}
+
+        <RecordHistoryModal
+          isOpen={historyModal.isOpen}
+          onClose={closeHistoryModal}
+          entityType={historyModal.entityType}
+          entityId={historyModal.entityId}
+          title={historyModal.title}
+        />
       </div>
     );
   }

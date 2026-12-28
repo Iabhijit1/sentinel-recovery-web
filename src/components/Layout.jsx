@@ -13,6 +13,8 @@ import {
   Eye,
   EyeOff,
   AlertCircle,
+  History,
+  Trash2,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { authAPI } from "../services/api";
@@ -128,10 +130,16 @@ export default function Layout() {
   };
 
   const navItems = [
-    { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-    { to: "/customers", label: "Customers", icon: Users },
-    { to: "/bills", label: "Bills & Documents", icon: FileText },
-  ];
+  { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { to: "/customers", label: "Customers", icon: Users },
+  { to: "/bills", label: "Bills & Documents", icon: FileText },
+  ...(user?.role === "admin"
+    ? [
+        { to: "/activity-logs", label: "Activity Logs", icon: History },
+        { to: "/deleted-records", label: "Recycle Bin", icon: Trash2 },
+      ]
+    : []),
+];
 
   return (
     <div className="h-screen overflow-hidden flex bg-[#F7FAFC] text-sentinel-dark">

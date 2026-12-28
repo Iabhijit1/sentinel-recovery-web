@@ -8,6 +8,8 @@ import Dashboard from "./pages/Dashboard";
 import Customers from "./pages/Customers";
 import Bills from "./pages/Bills";
 import Users from "./pages/Users";
+import ActivityLogs from "./pages/ActivityLogs";
+import DeletedRecords from "./pages/DeletedRecords";
 
 function AdminRoute({ children }) {
   const { user } = useAuth();
@@ -42,6 +44,22 @@ export default function App() {
               element={
                 <AdminRoute>
                   <Users />
+                </AdminRoute>
+              }
+            />
+            <Route
+              path="activity-logs"
+              element={
+                <AdminRoute>
+                  <ActivityLogs />
+                </AdminRoute>
+              }
+            />
+            <Route
+              path="deleted-records"
+              element={
+                <AdminRoute>
+                  <DeletedRecords />
                 </AdminRoute>
               }
             />

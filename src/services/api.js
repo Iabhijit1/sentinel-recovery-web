@@ -51,33 +51,33 @@ api.interceptors.response.use(
 
 // ==================== 1. AUTHENTICATION APIs ====================
 export const authAPI = {
-  register: (data) => api.post("/auth/register", data), // { name, email, password, role? }
-  login: (data) => api.post("/auth/login", data),       // { email, password }
-  logout: () => api.post("/auth/logout"),               // Invalidates all active tokens
+  register: (data) => api.post("/auth/register", data),
+  login: (data) => api.post("/auth/login", data),
+  logout: () => api.post("/auth/logout"),
   getMe: () => api.get("/auth/me"),
-  changePassword: (data) => api.patch("/auth/change-password", data), // { current_password, new_password, confirm_new_password }
+  changePassword: (data) => api.patch("/auth/change-password", data),
 };
 
 // ==================== 2. CUSTOMER APIs ====================
 export const customerAPI = {
-  create: (data) => api.post("/customers/create", data),            // { customer_name, contact_person_name, email, phone_number }
-  search: (params) => api.get("/customers/search", { params }),     // { q, status, page, limit }
-  update: (id, data) => api.patch(`/customers/update/${id}`, data), // { customer_name?, contact_person_name?, email?, phone_number? }
+  create: (data) => api.post("/customers/create", data),
+  search: (params) => api.get("/customers/search", { params }),
+  update: (id, data) => api.patch(`/customers/update/${id}`, data),
 };
 
 // ==================== 3. BILL APIs ====================
 export const billAPI = {
-  create: (data) => api.post("/bills/create", data),            // { customer_id, bill_number, bill_date, amount, remarks }
-  search: (params) => api.get("/bills/search", { params }),     // { q, status, customer_id, date_from, date_to, min_amount, max_amount, page, limit }
-  getSummary: () => api.get("/bills/summary"),                  // Overall KPI summary for Dashboard
+  create: (data) => api.post("/bills/create", data),
+  search: (params) => api.get("/bills/search", { params }),
+  getSummary: () => api.get("/bills/summary"),
   getByCustomer: (customerId, params = {}) =>
     api.get("/bills/search", { params: { customer_id: customerId, ...params } }),
-  update: (id, data) => api.patch(`/bills/update/${id}`, data), // { bill_number?, bill_date?, amount?, remarks? }
+  update: (id, data) => api.patch(`/bills/update/${id}`, data),
 };
 
 // ==================== 4. PAYMENT APIs ====================
 export const paymentAPI = {
-  add: (billId, data) => api.post(`/payments/bill/${billId}`, data), // { payment_date, amount, payment_mode?, bank_name?, payment_reference_id?, remarks? }
+  add: (billId, data) => api.post(`/payments/bill/${billId}`, data),
   listByBill: (billId) => api.get(`/payments/bill/${billId}`),
   update: (paymentId, data) => api.patch(`/payments/update/${paymentId}`, data),
   searchByReference: (referenceId) =>
@@ -86,9 +86,9 @@ export const paymentAPI = {
 
 // ==================== 5. BILL VISIT APIs ====================
 export const visitAPI = {
-  create: (billId, data) => api.post(`/visits/bill/${billId}`, data), // { visitor_person_name, visit_date, remarks? }
+  create: (billId, data) => api.post(`/visits/bill/${billId}`, data),
   listByBill: (billId) => api.get(`/visits/bill/${billId}`),
-  update: (visitId, data) => api.patch(`/visits/${visitId}`, data),   // { visitor_person_name?, visit_date?, remarks? }
+  update: (visitId, data) => api.patch(`/visits/${visitId}`, data),
 };
 
 // ==================== 6. BILL DOCUMENT APIs ====================
@@ -99,6 +99,9 @@ export const documentAPI = {
     }),
   listByBill: (billId) => api.get(`/documents/bills/${billId}`),
   getSignedUrl: (documentId) => api.get(`/documents/url/${documentId}`),
+  getSignedUrlByS3Key: (s3_key) =>
+  api.get("/documents/url_by_s3_key", { params: { s3_key } }),
+
   update: (documentId, formData) =>
     api.patch(`/documents/update/${documentId}`, formData, {
       headers: { "Content-Type": "multipart/form-data" },
@@ -108,9 +111,28 @@ export const documentAPI = {
 // ==================== 7. ADMIN-ONLY USER MANAGEMENT APIs ====================
 export const userAPI = {
   getAll: () => api.get("/users"),
-  update: (userId, data) => api.patch(`/users/${userId}`, data), // { name, email, phone_number, role, password }
+  update: (userId, data) => api.patch(`/users/${userId}`, data),
   activate: (userId) => api.patch(`/users/activate/${userId}/`),
   deactivate: (userId) => api.patch(`/users/deactivate/${userId}/`),
 };
+
+// ==================== 8. ACTIVITY LOG APIs (ADMIN) ====================
+export const activityLogAPI = {
+  getByRecord: (entityType, entityId) =>
+    api.get(`/activity-logs/${entityType}/${entityId}`),
+  getAll: (params) => api.get("/activity-logs/all", { params }),
+};
+
+// ==================== 9. SOFT DELETE & RESTORE APIs (ADMIN) ====================
+export const adminRecordAPI = {
+  softDelete: (entityType, entityId) =>
+    api.patch(`/admin/records/${entityType}/${entityId}/delete`),
+  getDeleted: (params) => api.get("/admin/records/deleted", { params }),
+  getDeletedByBill: (params) =>
+    api.get("/admin/records/deleted/bill", { params }), // { billNo, page, limit }
+  restore: (entityType, entityId) =>
+    api.patch(`/admin/records/${entityType}/${entityId}/restore`),
+};
+
 
 export default api;
