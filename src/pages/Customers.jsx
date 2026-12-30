@@ -88,7 +88,7 @@ const EMPTY_ADDRESS = {
   district: "",
   state: "",
   pincode: "",
-  country: "",
+  country: "India",
 };
 
 const parseCustomerAddress = (rawAddr) => {
@@ -109,7 +109,7 @@ const parseCustomerAddress = (rawAddr) => {
     district: obj.district || "",
     state: obj.state || "",
     pincode: obj.pincode || "",
-    country: obj.country || "",
+    country: obj.country || "India",
   };
 };
 
@@ -121,30 +121,45 @@ const buildAddressPayload = (addr, { skipIfOnlyDefaultState = false } = {}) => {
     district: (addr?.district || "").trim(),
     state: (addr?.state || "").trim(),
     pincode: (addr?.pincode || "").trim(),
-    country: (addr?.country || "").trim(),
   };
 
+  const hasNonStateFields = Boolean(
+    cleaned.address_line1 ||
+      cleaned.address_line2 ||
+      cleaned.town ||
+      cleaned.district ||
+      cleaned.pincode
+  );
+
   // Keep optional address null when only the pre-selected "Assam" default is present
-  if (skipIfOnlyDefaultState) {
-    const hasOtherFields = Boolean(
-      cleaned.address_line1 ||
-        cleaned.address_line2 ||
-        cleaned.town ||
-        cleaned.district ||
-        cleaned.pincode ||
-        cleaned.country
-    );
-    if (!hasOtherFields && cleaned.state === "Assam") {
-      return null;
-    }
+  if (skipIfOnlyDefaultState && !hasNonStateFields && cleaned.state === "Assam") {
+    return null;
   }
 
-  const hasAnyValue = Object.values(cleaned).some(Boolean);
-  return hasAnyValue ? cleaned : null;
+  const hasAnyVisibleValue = hasNonStateFields || Boolean(cleaned.state);
+  if (!hasAnyVisibleValue) {
+    return null;
+  }
+
+  return {
+    ...cleaned,
+    country: (addr?.country || "").trim() || "India",
+  };
 };
 
 const formatAddressLines = (rawAddr) => {
+  if (!rawAddr) return [];
   const a = parseCustomerAddress(rawAddr);
+  const hasVisibleFields = Boolean(
+    a.address_line1 ||
+      a.address_line2 ||
+      a.town ||
+      a.district ||
+      a.state ||
+      a.pincode
+  );
+  if (!hasVisibleFields) return [];
+
   const line1 = [a.address_line1, a.address_line2].filter(Boolean).join(", ");
   const townDistrictState = [a.town, a.district, a.state]
     .filter(Boolean)
@@ -156,6 +171,7 @@ const formatAddressLines = (rawAddr) => {
   const line2 = [locationPin, a.country].filter(Boolean).join(", ");
   return [line1, line2].filter(Boolean);
 };
+
 
 const getTodayLocalDate = () => {
   const now = new Date();
@@ -2083,16 +2099,6 @@ export default function Customers() {
             }
             placeholder="Pincode (e.g. 781005)"
             className="w-full rounded-lg border border-gray-300 px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
-          />
-
-          <input
-            type="text"
-            value={addressObj.country}
-            onChange={(e) =>
-              onChangeAddress({ ...addressObj, country: e.target.value })
-            }
-            placeholder="Country (e.g. India)"
-            className="sm:col-span-2 w-full rounded-lg border border-gray-300 px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
           />
         </div>
       </div>
