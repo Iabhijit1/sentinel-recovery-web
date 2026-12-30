@@ -13,7 +13,22 @@ import {
 } from "lucide-react";
 import { activityLogAPI, documentAPI } from "../services/api";
 
-const ENTITY_TYPES = ["customer", "bill", "payment", "visit", "document", "user"];
+const ENTITY_TYPES = [
+  "customer",
+  "bill",
+  "payment",
+  "visit",
+  "document",
+  "visit-document",
+  "user",
+];
+
+const formatEntityTypeLabel = (type) => {
+  if (!type) return "Record";
+  return type
+    .replace(/[-_]/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+};
 const ACTIONS = ["UPDATE", "RECOVER", "DELETE", "CREATE"];
 const PAGE_LIMIT_OPTIONS = [10, 20, 50, 100];
 
@@ -106,14 +121,16 @@ const getBillNumber = (log, billNumberById = {}) => {
 const getRecordDisplay = (log, billNumberById = {}) => {
   if (!log) return { primary: "—", secondary: "" };
   const type = (log.entity_type || "").toLowerCase();
-  const label = type ? type.charAt(0).toUpperCase() + type.slice(1) : "Record";
+  const label = formatEntityTypeLabel(type);
   const billNumber = getBillNumber(log, billNumberById);
 
   if (
     type === "bill" ||
     type === "payment" ||
     type === "visit" ||
-    type === "document"
+    type === "document" ||
+    type === "visit-document" ||
+    type === "visit_document"
   ) {
     return {
       primary: label,
@@ -529,7 +546,7 @@ export default function ActivityLogs() {
               <option value="">All Types</option>
               {ENTITY_TYPES.map((t) => (
                 <option key={t} value={t}>
-                  {t}
+                  {formatEntityTypeLabel(t)}
                 </option>
               ))}
             </select>

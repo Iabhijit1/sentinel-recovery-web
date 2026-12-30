@@ -19,7 +19,14 @@ const ENTITY_OPTIONS = [
   { value: "payment", label: "Payments" },
   { value: "visit", label: "Visits" },
   { value: "document", label: "Documents" },
+  { value: "visit-document", label: "Visit Documents" },
 ];
+
+const formatGroupTitle = (type) => {
+  if (!type) return "Deleted Records";
+  const label = type.replace(/[-_]/g, " ");
+  return `Deleted ${label}s`;
+};
 
 export default function DeletedRecords() {
   const [groups, setGroups] = useState([]);
@@ -232,6 +239,24 @@ export default function DeletedRecords() {
         </div>
       );
     }
+    if (type === "visit-document" || type === "visit_document") {
+      return (
+        <div className="space-y-0.5">
+          <div className="font-semibold text-sentinel-dark">
+            {rec.document_name ||
+              rec.original_file_name ||
+              `Visit Document #${rec.id}`}
+          </div>
+          <div className="text-[11px] text-gray-500">
+            <span className="font-mono">{getBillLabel(rec)}</span>
+            {rec.visit_id != null ? ` • Visit #${rec.visit_id}` : ""} • Date:{" "}
+            {rec.document_date
+              ? new Date(rec.document_date).toLocaleDateString("en-IN")
+              : "—"}
+          </div>
+        </div>
+      );
+    }
     return (
       <div className="space-y-0.5">
         <div className="font-semibold text-sentinel-dark">
@@ -355,7 +380,7 @@ export default function DeletedRecords() {
             >
               <div className="px-5 py-3 bg-gray-50 border-b border-gray-200 flex items-center justify-between">
                 <h2 className="text-xs font-bold uppercase tracking-wider text-gray-700">
-                  Deleted {group.entity_type}s ({group.total ?? group.records.length})
+                  {formatGroupTitle(group.entity_type)} ({group.total ?? group.records.length})
                 </h2>
               </div>
 
@@ -378,7 +403,10 @@ export default function DeletedRecords() {
                       </div>
 
                       <div className="flex items-center gap-2 self-start sm:self-auto">
-                        {group.entity_type === "document" && rec.s3_key && (
+                        {(group.entity_type === "document" ||
+                          group.entity_type === "visit-document" ||
+                          group.entity_type === "visit_document") &&
+                          rec.s3_key && (
                           <button
                             type="button"
                             onClick={() => handleViewDeletedDocument(rec.s3_key)}

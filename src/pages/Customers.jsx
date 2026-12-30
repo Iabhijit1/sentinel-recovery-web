@@ -2666,6 +2666,25 @@ export default function Customers() {
                             <span>Edit</span>
                           </button>
 
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openHistoryModal(
+                                  "visit-document",
+                                  docId,
+                                  doc.document_name ||
+                                    doc.original_file_name ||
+                                    `Visit Document #${docId}`
+                                )
+                              }
+                              title="View Visit Document History"
+                              className="inline-flex items-center justify-center p-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-sentinel-dark cursor-pointer"
+                            >
+                              <History className="h-3.5 w-3.5 text-sentinel-orange" />
+                            </button>
+                          )}
+
                           <button
                             type="button"
                             onClick={() => handleViewVisitDoc(doc)}
