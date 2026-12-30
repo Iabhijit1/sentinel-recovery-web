@@ -40,7 +40,9 @@ import {
   documentAPI,
   paymentAPI,
   visitAPI,
+  visitDocumentAPI,
   adminRecordAPI,
+  locationAPI,
 } from "../services/api";
 import { useAuth } from "../context/AuthContext";
 import RecordHistoryModal from "../components/RecordHistoryModal";
@@ -58,10 +60,32 @@ const PAYMENT_MODES = [
 
 const PAGE_LIMIT_OPTIONS = [10, 25, 50, 75, 100];
 
+const VISIT_DOC_MAX_BYTES = 10 * 1024 * 1024; // 10 MB
+const VISIT_DOC_ACCEPT = ".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.xls,.xlsx";
+const VISIT_DOC_MIME_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "application/pdf",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.ms-excel",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+]);
+
+const formatFileSize = (bytes) => {
+  const num = Number(bytes);
+  if (!Number.isFinite(num) || num <= 0) return "";
+  if (num < 1024) return `${num} B`;
+  if (num < 1024 * 1024) return `${(num / 1024).toFixed(1)} KB`;
+  return `${(num / (1024 * 1024)).toFixed(2)} MB`;
+};
+
 const EMPTY_ADDRESS = {
   address_line1: "",
   address_line2: "",
-  city: "",
+  town: "",
+  district: "",
   state: "",
   pincode: "",
   country: "",
@@ -81,22 +105,40 @@ const parseCustomerAddress = (rawAddr) => {
   return {
     address_line1: obj.address_line1 || "",
     address_line2: obj.address_line2 || "",
-    city: obj.city || "",
+    town: obj.town || obj.city || "",
+    district: obj.district || "",
     state: obj.state || "",
     pincode: obj.pincode || "",
     country: obj.country || "",
   };
 };
 
-const buildAddressPayload = (addr) => {
+const buildAddressPayload = (addr, { skipIfOnlyDefaultState = false } = {}) => {
   const cleaned = {
     address_line1: (addr?.address_line1 || "").trim(),
     address_line2: (addr?.address_line2 || "").trim(),
-    city: (addr?.city || "").trim(),
+    town: (addr?.town || "").trim(),
+    district: (addr?.district || "").trim(),
     state: (addr?.state || "").trim(),
     pincode: (addr?.pincode || "").trim(),
     country: (addr?.country || "").trim(),
   };
+
+  // Keep optional address null when only the pre-selected "Assam" default is present
+  if (skipIfOnlyDefaultState) {
+    const hasOtherFields = Boolean(
+      cleaned.address_line1 ||
+        cleaned.address_line2 ||
+        cleaned.town ||
+        cleaned.district ||
+        cleaned.pincode ||
+        cleaned.country
+    );
+    if (!hasOtherFields && cleaned.state === "Assam") {
+      return null;
+    }
+  }
+
   const hasAnyValue = Object.values(cleaned).some(Boolean);
   return hasAnyValue ? cleaned : null;
 };
@@ -104,12 +146,14 @@ const buildAddressPayload = (addr) => {
 const formatAddressLines = (rawAddr) => {
   const a = parseCustomerAddress(rawAddr);
   const line1 = [a.address_line1, a.address_line2].filter(Boolean).join(", ");
-  const cityState = [a.city, a.state].filter(Boolean).join(", ");
-  const cityStatePin =
-    cityState && a.pincode
-      ? `${cityState} - ${a.pincode}`
-      : cityState || a.pincode;
-  const line2 = [cityStatePin, a.country].filter(Boolean).join(", ");
+  const townDistrictState = [a.town, a.district, a.state]
+    .filter(Boolean)
+    .join(", ");
+  const locationPin =
+    townDistrictState && a.pincode
+      ? `${townDistrictState} - ${a.pincode}`
+      : townDistrictState || a.pincode;
+  const line2 = [locationPin, a.country].filter(Boolean).join(", ");
   return [line1, line2].filter(Boolean);
 };
 
@@ -152,7 +196,7 @@ export default function Customers() {
     email: "",
     phone_number: "",
     gst_number: "",
-    address: { ...EMPTY_ADDRESS },
+    address: { ...EMPTY_ADDRESS, state: "Assam" },
   });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -170,6 +214,13 @@ export default function Customers() {
   });
   const [updatingCustomer, setUpdatingCustomer] = useState(false);
   const [editCustomerError, setEditCustomerError] = useState("");
+
+  // Indian States & Districts Lookup State
+  const [statesList, setStatesList] = useState([]);
+  const [loadingStates, setLoadingStates] = useState(false);
+  const [districtsCache, setDistrictsCache] = useState({});
+  const [loadingDistrictsState, setLoadingDistrictsState] = useState("");
+  const [locationError, setLocationError] = useState("");
 
   // Export Customer Ledger (Excel) Modal State
   const [ledgerCustomer, setLedgerCustomer] = useState(null);
@@ -248,6 +299,28 @@ export default function Customers() {
   });
   const [savingVisit, setSavingVisit] = useState(false);
   const [visitModalError, setVisitModalError] = useState("");
+
+  // Visit Documents (AWS S3) Modal State
+  const [activeVisitForDocs, setActiveVisitForDocs] = useState(null);
+  const [visitDocs, setVisitDocs] = useState([]);
+  const [loadingVisitDocs, setLoadingVisitDocs] = useState(false);
+  const [visitDocFile, setVisitDocFile] = useState(null);
+  const [visitDocName, setVisitDocName] = useState("");
+  const [visitDocDate, setVisitDocDate] = useState(todayDate);
+  const [uploadingVisitDoc, setUploadingVisitDoc] = useState(false);
+  const [visitDocError, setVisitDocError] = useState("");
+  const [visitDocSuccess, setVisitDocSuccess] = useState("");
+  const [openingVisitDocId, setOpeningVisitDocId] = useState(null);
+
+  // Edit Visit Document Modal State
+  const [editingVisitDoc, setEditingVisitDoc] = useState(null);
+  const [editVisitDocForm, setEditVisitDocForm] = useState({
+    document_name: "",
+    document_date: "",
+  });
+  const [editVisitDocFile, setEditVisitDocFile] = useState(null);
+  const [updatingVisitDoc, setUpdatingVisitDoc] = useState(false);
+  const [editVisitDocError, setEditVisitDocError] = useState("");
 
   // S3 Document State
   const [documents, setDocuments] = useState([]);
@@ -426,6 +499,42 @@ export default function Customers() {
     fetchCustomers(searchQuery, newPage, pageLimit);
   };
 
+  const loadStates = async () => {
+    if (statesList.length > 0 || loadingStates) return;
+    setLoadingStates(true);
+    setLocationError("");
+    try {
+      const res = await locationAPI.getStates();
+      const list = Array.isArray(res.data?.data) ? res.data.data : [];
+      setStatesList(list);
+    } catch (err) {
+      setLocationError(
+        err.response?.data?.message || "Could not load states list."
+      );
+    } finally {
+      setLoadingStates(false);
+    }
+  };
+
+  const loadDistricts = async (stateName) => {
+    const cleanState = (stateName || "").trim();
+    if (!cleanState || districtsCache[cleanState]) return;
+    setLoadingDistrictsState(cleanState);
+    setLocationError("");
+    try {
+      const res = await locationAPI.getDistricts(cleanState);
+      const list = Array.isArray(res.data?.data) ? res.data.data : [];
+      setDistrictsCache((prev) => ({ ...prev, [cleanState]: list }));
+    } catch (err) {
+      setLocationError(
+        err.response?.data?.message ||
+          `Could not load districts for ${cleanState}.`
+      );
+    } finally {
+      setLoadingDistrictsState((prev) => (prev === cleanState ? "" : prev));
+    }
+  };
+
   const handleCreateCustomer = async (e) => {
     e.preventDefault();
     setError("");
@@ -434,7 +543,9 @@ export default function Customers() {
     const trimmedEmail = formData.email.trim();
     const trimmedPhone = formData.phone_number.trim();
     const trimmedGst = formData.gst_number.trim().toUpperCase();
-    const addressPayload = buildAddressPayload(formData.address);
+    const addressPayload = buildAddressPayload(formData.address, {
+      skipIfOnlyDefaultState: true,
+    });
 
     if (trimmedPhone && !/^\d{10}$/.test(trimmedPhone)) {
       setError("Phone number must be exactly 10 digits.");
@@ -462,7 +573,7 @@ export default function Customers() {
         email: "",
         phone_number: "",
         gst_number: "",
-        address: { ...EMPTY_ADDRESS },
+        address: { ...EMPTY_ADDRESS, state: "Assam" },
       });
       setShowModal(false);
       fetchCustomers(searchQuery, 1, pageLimit);
@@ -480,14 +591,18 @@ export default function Customers() {
   const openEditCustomerModal = (cust) => {
     setEditCustomerError("");
     setEditingCustomer(cust);
+    const parsedAddr = parseCustomerAddress(cust.address);
+    const initialState = parsedAddr.state || "Assam";
     setEditCustomerForm({
       customer_name: cust.customer_name || "",
       contact_person_name: cust.contact_person_name || "",
       email: cust.email || "",
       phone_number: cust.phone_number || "",
       gst_number: cust.gst_number || "",
-      address: parseCustomerAddress(cust.address),
+      address: { ...parsedAddr, state: initialState },
     });
+    loadStates();
+    loadDistricts(initialState);
   };
 
   const handleUpdateCustomer = async (e) => {
@@ -502,10 +617,12 @@ export default function Customers() {
     const trimmedEmail = editCustomerForm.email.trim();
     const trimmedPhone = editCustomerForm.phone_number.trim();
     const trimmedGst = editCustomerForm.gst_number.trim().toUpperCase();
-    const newAddress = buildAddressPayload(editCustomerForm.address);
     const oldAddress = buildAddressPayload(
       parseCustomerAddress(editingCustomer.address)
     );
+    const newAddress = buildAddressPayload(editCustomerForm.address, {
+      skipIfOnlyDefaultState: !oldAddress,
+    });
 
     if (trimmedName !== (editingCustomer.customer_name || "").trim()) {
       if (!trimmedName) {
@@ -849,6 +966,8 @@ export default function Customers() {
     setEditingPayment(null);
     setShowVisitModal(false);
     setEditingVisit(null);
+    setActiveVisitForDocs(null);
+    setEditingVisitDoc(null);
     scrollToTop();
   };
 
@@ -875,6 +994,8 @@ export default function Customers() {
     setEditingPayment(null);
     setShowVisitModal(false);
     setEditingVisit(null);
+    setActiveVisitForDocs(null);
+    setEditingVisitDoc(null);
     scrollToTop();
   };
 
@@ -1352,6 +1473,257 @@ export default function Customers() {
     }
   };
 
+  // VISIT DOCUMENTS (S3) HANDLERS
+  const validateVisitDocFile = (file) => {
+    if (!file) return "Please select a file.";
+    if (file.size > VISIT_DOC_MAX_BYTES) {
+      return "File size exceeds the 10 MB limit.";
+    }
+    if (file.type && !VISIT_DOC_MIME_TYPES.has(file.type)) {
+      return "Unsupported file type. Allowed: PDF, JPG, PNG, WebP, DOC, DOCX, XLS, XLSX.";
+    }
+    return "";
+  };
+
+  const loadVisitDocs = async (visitId) => {
+    setLoadingVisitDocs(true);
+    setVisitDocError("");
+    try {
+      const res = await visitDocumentAPI.listByVisit(visitId);
+      const list = Array.isArray(res.data)
+        ? res.data
+        : res.data?.data || res.data?.documents || [];
+      setVisitDocs(Array.isArray(list) ? list : []);
+    } catch (err) {
+      setVisitDocError(
+        err.response?.data?.message || "Failed to load visit documents."
+      );
+      setVisitDocs([]);
+    } finally {
+      setLoadingVisitDocs(false);
+    }
+  };
+
+  const openVisitDocsModal = (visit) => {
+    setActiveVisitForDocs(visit);
+    setVisitDocs([]);
+    setVisitDocFile(null);
+    setVisitDocName("");
+    setVisitDocDate(todayDate);
+    setVisitDocError("");
+    setVisitDocSuccess("");
+    setEditingVisitDoc(null);
+    setEditVisitDocFile(null);
+    setEditVisitDocError("");
+    loadVisitDocs(visit.id);
+  };
+
+  const closeVisitDocsModal = () => {
+    if (uploadingVisitDoc || updatingVisitDoc) return;
+    setActiveVisitForDocs(null);
+    setVisitDocs([]);
+    setVisitDocFile(null);
+    setVisitDocName("");
+    setVisitDocError("");
+    setVisitDocSuccess("");
+    setEditingVisitDoc(null);
+    setEditVisitDocFile(null);
+    setEditVisitDocError("");
+  };
+
+  const handleUploadVisitDoc = async (e) => {
+    e.preventDefault();
+    if (!activeVisitForDocs) return;
+
+    setVisitDocError("");
+    setVisitDocSuccess("");
+
+    const fileErr = validateVisitDocFile(visitDocFile);
+    if (fileErr) {
+      setVisitDocError(fileErr);
+      return;
+    }
+    if (!visitDocName.trim() || !visitDocDate) {
+      setVisitDocError("Document name and date are required.");
+      return;
+    }
+    if (visitDocDate > todayDate) {
+      setVisitDocError("Document date cannot be in the future.");
+      return;
+    }
+
+    setUploadingVisitDoc(true);
+    try {
+      const formDataUpload = new FormData();
+      formDataUpload.append("file", visitDocFile);
+      formDataUpload.append("document_name", visitDocName.trim());
+      formDataUpload.append("document_date", visitDocDate);
+
+      const res = await visitDocumentAPI.upload(
+        activeVisitForDocs.id,
+        formDataUpload
+      );
+      setVisitDocSuccess(
+        res.data?.message || "Visit document uploaded successfully!"
+      );
+      setVisitDocFile(null);
+      setVisitDocName("");
+      setVisitDocDate(todayDate);
+      const input = document.getElementById("visit-s3-doc-input");
+      if (input) input.value = "";
+
+      await loadVisitDocs(activeVisitForDocs.id);
+    } catch (err) {
+      setVisitDocError(
+        err.response?.data?.message ||
+          "Upload failed. Check file type, 10 MB limit, and metadata."
+      );
+    } finally {
+      setUploadingVisitDoc(false);
+    }
+  };
+
+  const handleViewVisitDoc = async (doc) => {
+    const docId = doc.id ?? doc.document_id;
+    if (!docId) return;
+    setVisitDocError("");
+    setOpeningVisitDocId(docId);
+    try {
+      const res = await visitDocumentAPI.getSignedUrl(docId);
+      const signedUrl =
+        res.data?.url || res.data?.signedUrl || res.data?.data?.url;
+      if (signedUrl) {
+        window.open(signedUrl, "_blank", "noopener,noreferrer");
+      } else {
+        setVisitDocError("Signed URL was not returned by the server.");
+      }
+    } catch (err) {
+      setVisitDocError(
+        err.response?.data?.message ||
+          "Could not generate temporary link for this visit document."
+      );
+    } finally {
+      setOpeningVisitDocId(null);
+    }
+  };
+
+  const openEditVisitDocModal = (doc) => {
+    setEditVisitDocError("");
+    setEditingVisitDoc(doc);
+    setEditVisitDocForm({
+      document_name: doc.document_name || doc.original_file_name || "",
+      document_date: toDateInputValue(doc.document_date || doc.created_at),
+    });
+    setEditVisitDocFile(null);
+  };
+
+  const handleUpdateVisitDoc = async (e) => {
+    e.preventDefault();
+    if (!editingVisitDoc || !activeVisitForDocs) return;
+
+    setEditVisitDocError("");
+
+    const trimmedName = editVisitDocForm.document_name.trim();
+    const originalName = (
+      editingVisitDoc.document_name ||
+      editingVisitDoc.original_file_name ||
+      ""
+    ).trim();
+    const originalDate = toDateInputValue(
+      editingVisitDoc.document_date || editingVisitDoc.created_at
+    );
+
+    if (!trimmedName) {
+      setEditVisitDocError("Document Name cannot be empty.");
+      return;
+    }
+    if (
+      editVisitDocForm.document_date &&
+      editVisitDocForm.document_date > todayDate
+    ) {
+      setEditVisitDocError("Document Date cannot be in the future.");
+      return;
+    }
+    if (editVisitDocFile) {
+      const fileErr = validateVisitDocFile(editVisitDocFile);
+      if (fileErr) {
+        setEditVisitDocError(fileErr);
+        return;
+      }
+    }
+
+    const uploadData = new FormData();
+    let hasChanges = false;
+
+    if (trimmedName !== originalName) {
+      uploadData.append("document_name", trimmedName);
+      hasChanges = true;
+    }
+    if (
+      editVisitDocForm.document_date &&
+      editVisitDocForm.document_date !== originalDate
+    ) {
+      uploadData.append("document_date", editVisitDocForm.document_date);
+      hasChanges = true;
+    }
+    if (editVisitDocFile) {
+      uploadData.append("file", editVisitDocFile);
+      hasChanges = true;
+    }
+
+    if (!hasChanges) {
+      setEditVisitDocError(
+        "No changes detected. Update the name, date, or choose a replacement file."
+      );
+      return;
+    }
+
+    const docId = editingVisitDoc.id ?? editingVisitDoc.document_id;
+    setUpdatingVisitDoc(true);
+    try {
+      const res = await visitDocumentAPI.update(docId, uploadData);
+      setVisitDocSuccess(
+        res.data?.message || "Visit document updated successfully!"
+      );
+      setEditingVisitDoc(null);
+      setEditVisitDocFile(null);
+      await loadVisitDocs(activeVisitForDocs.id);
+    } catch (err) {
+      setEditVisitDocError(
+        err.response?.data?.message ||
+          "Unable to update visit document. Please verify the fields."
+      );
+    } finally {
+      setUpdatingVisitDoc(false);
+    }
+  };
+
+  const handleDeleteVisitDoc = async (doc) => {
+    if (!isAdmin || !activeVisitForDocs) return;
+    const docId = doc.id ?? doc.document_id;
+    const label =
+      doc.document_name || doc.original_file_name || `Document #${docId}`;
+    if (!window.confirm(`Soft-delete visit document "${label}"?`)) return;
+
+    const key = `visit-document-${docId}`;
+    setDeletingKey(key);
+    setVisitDocError("");
+    setVisitDocSuccess("");
+    try {
+      const res = await adminRecordAPI.softDelete("visit-document", docId);
+      setVisitDocSuccess(
+        res.data?.message || `"${label}" moved to Recycle Bin.`
+      );
+      await loadVisitDocs(activeVisitForDocs.id);
+    } catch (err) {
+      setVisitDocError(
+        err.response?.data?.message || "Unable to delete visit document."
+      );
+    } finally {
+      setDeletingKey(null);
+    }
+  };
+
   // S3 DOCUMENTS UPLOAD / EDIT / VIEW
   const handleUploadDocument = async (e) => {
     e.preventDefault();
@@ -1589,6 +1961,144 @@ export default function Customers() {
     );
   };
 
+  // SHARED ADDRESS FIELDS (TOWN + STATE/DISTRICT API DROPDOWNS)
+  const renderAddressFields = (addressObj, onChangeAddress) => {
+    const selectedState = addressObj.state || "";
+    const selectedDistrict = addressObj.district || "";
+    const districts = selectedState ? districtsCache[selectedState] || [] : [];
+    const isLoadingDistricts =
+      Boolean(selectedState) && loadingDistrictsState === selectedState;
+
+    const stateOptions =
+      selectedState && !statesList.includes(selectedState)
+        ? [selectedState, ...statesList]
+        : statesList;
+
+    const districtOptions =
+      selectedDistrict && !districts.includes(selectedDistrict)
+        ? [selectedDistrict, ...districts]
+        : districts;
+
+    return (
+      <div className="pt-1 border-t border-gray-100 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-sentinel-dark">
+            <MapPin className="h-3.5 w-3.5 text-sentinel-orange" />
+            <span>Address (Optional)</span>
+          </div>
+          {locationError && (
+            <span className="text-[11px] text-sentinel-danger">
+              {locationError}
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <input
+            type="text"
+            value={addressObj.address_line1}
+            onChange={(e) =>
+              onChangeAddress({ ...addressObj, address_line1: e.target.value })
+            }
+            placeholder="Address Line 1 (e.g. GS Road)"
+            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
+          />
+
+          <input
+            type="text"
+            value={addressObj.address_line2}
+            onChange={(e) =>
+              onChangeAddress({ ...addressObj, address_line2: e.target.value })
+            }
+            placeholder="Address Line 2 (e.g. Near ABC Mall)"
+            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
+          />
+
+          <input
+            type="text"
+            value={addressObj.town}
+            onChange={(e) =>
+              onChangeAddress({ ...addressObj, town: e.target.value })
+            }
+            placeholder="Town (e.g. Guwahati)"
+            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
+          />
+
+          <select
+            value={selectedState}
+            onChange={(e) => {
+              const nextState = e.target.value;
+              onChangeAddress({
+                ...addressObj,
+                state: nextState,
+                district: "",
+              });
+              if (nextState) loadDistricts(nextState);
+            }}
+            disabled={loadingStates && stateOptions.length === 0}
+            className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs text-sentinel-dark focus:border-sentinel-orange focus:outline-none"
+          >
+            <option value="">
+              {loadingStates ? "Loading states..." : "Select State / UT"}
+            </option>
+            {stateOptions.map((st) => (
+              <option key={st} value={st}>
+                {st}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={selectedDistrict}
+            onChange={(e) =>
+              onChangeAddress({ ...addressObj, district: e.target.value })
+            }
+            disabled={!selectedState || isLoadingDistricts}
+            className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs text-sentinel-dark focus:border-sentinel-orange focus:outline-none disabled:bg-gray-100 disabled:text-gray-400"
+          >
+            <option value="">
+              {!selectedState
+                ? "Select State first"
+                : isLoadingDistricts
+                ? "Loading districts..."
+                : "Select District"}
+            </option>
+            {districtOptions.map((dist) => (
+              <option key={dist} value={dist}>
+                {dist}
+              </option>
+            ))}
+          </select>
+
+          <input
+            type="text"
+            inputMode="numeric"
+            maxLength={6}
+            value={addressObj.pincode}
+            onChange={(e) =>
+              onChangeAddress({
+                ...addressObj,
+                pincode: e.target.value.replace(/\D/g, "").slice(0, 6),
+              })
+            }
+            placeholder="Pincode (e.g. 781005)"
+            className="w-full rounded-lg border border-gray-300 px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
+          />
+
+          <input
+            type="text"
+            value={addressObj.country}
+            onChange={(e) =>
+              onChangeAddress({ ...addressObj, country: e.target.value })
+            }
+            placeholder="Country (e.g. India)"
+            className="sm:col-span-2 w-full rounded-lg border border-gray-300 px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
+          />
+        </div>
+      </div>
+    );
+  };
+
   //SHARED EDIT CUSTOMER MODAL
   const renderEditCustomerModal = () => {
     if (!editingCustomer) return null;
@@ -1726,107 +2236,9 @@ export default function Customers() {
               </div>
             </div>
 
-            <div className="pt-1 border-t border-gray-100 space-y-3">
-              <div className="flex items-center gap-1.5 text-xs font-semibold text-sentinel-dark">
-                <MapPin className="h-3.5 w-3.5 text-sentinel-orange" />
-                <span>Address (Optional)</span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <input
-                  type="text"
-                  value={editCustomerForm.address.address_line1}
-                  onChange={(e) =>
-                    setEditCustomerForm({
-                      ...editCustomerForm,
-                      address: {
-                        ...editCustomerForm.address,
-                        address_line1: e.target.value,
-                      },
-                    })
-                  }
-                  placeholder="Address Line 1 (e.g. GS Road)"
-                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
-                />
-                <input
-                  type="text"
-                  value={editCustomerForm.address.address_line2}
-                  onChange={(e) =>
-                    setEditCustomerForm({
-                      ...editCustomerForm,
-                      address: {
-                        ...editCustomerForm.address,
-                        address_line2: e.target.value,
-                      },
-                    })
-                  }
-                  placeholder="Address Line 2 (e.g. Near ABC Mall)"
-                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
-                />
-                <input
-                  type="text"
-                  value={editCustomerForm.address.city}
-                  onChange={(e) =>
-                    setEditCustomerForm({
-                      ...editCustomerForm,
-                      address: {
-                        ...editCustomerForm.address,
-                        city: e.target.value,
-                      },
-                    })
-                  }
-                  placeholder="City (e.g. Guwahati)"
-                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
-                />
-                <input
-                  type="text"
-                  value={editCustomerForm.address.state}
-                  onChange={(e) =>
-                    setEditCustomerForm({
-                      ...editCustomerForm,
-                      address: {
-                        ...editCustomerForm.address,
-                        state: e.target.value,
-                      },
-                    })
-                  }
-                  placeholder="State (e.g. Assam)"
-                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
-                />
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={6}
-                  value={editCustomerForm.address.pincode}
-                  onChange={(e) =>
-                    setEditCustomerForm({
-                      ...editCustomerForm,
-                      address: {
-                        ...editCustomerForm.address,
-                        pincode: e.target.value.replace(/\D/g, "").slice(0, 6),
-                      },
-                    })
-                  }
-                  placeholder="Pincode (e.g. 781005)"
-                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
-                />
-                <input
-                  type="text"
-                  value={editCustomerForm.address.country}
-                  onChange={(e) =>
-                    setEditCustomerForm({
-                      ...editCustomerForm,
-                      address: {
-                        ...editCustomerForm.address,
-                        country: e.target.value,
-                      },
-                    })
-                  }
-                  placeholder="Country (e.g. India)"
-                  className="w-full rounded-lg border border-gray-300 px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
-                />
-              </div>
-            </div>
+            {renderAddressFields(editCustomerForm.address, (nextAddr) =>
+              setEditCustomerForm({ ...editCustomerForm, address: nextAddr })
+            )}
 
             <div className="flex justify-end gap-2 pt-2">
               <button
@@ -2122,6 +2534,375 @@ export default function Customers() {
                 className="px-4 py-2 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
               >
                 {updatingBill ? "Updating..." : "Save Changes"}
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    );
+  };
+
+  // VISIT DOCUMENTS MODAL
+  const renderVisitDocsModal = () => {
+    if (!activeVisitForDocs) return null;
+
+    return (
+      <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+        <div className="bg-white rounded-xl border border-gray-200 shadow-lg max-w-4xl w-full p-6 max-h-[88vh] flex flex-col">
+          <div className="flex items-center justify-between border-b border-gray-200 pb-3 mb-4 shrink-0">
+            <div>
+              <h3 className="text-base font-bold text-sentinel-dark flex items-center gap-2">
+                <Paperclip className="h-4 w-4 text-sentinel-orange" />
+                <span>
+                  Visit Documents • {activeVisitForDocs.visitor_person_name}
+                </span>
+              </h3>
+              <p className="text-[11px] text-gray-500 mt-0.5">
+                {selectedBill?.bill_number
+                  ? `Bill No. ${selectedBill.bill_number} • `
+                  : ""}
+                Visit Date:{" "}
+                {activeVisitForDocs.visit_date
+                  ? new Date(activeVisitForDocs.visit_date).toLocaleDateString(
+                      "en-IN"
+                    )
+                  : "—"}
+                {" • "}Max 10 MB (PDF, JPG, PNG, WebP, DOC, DOCX, XLS, XLSX)
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={closeVisitDocsModal}
+              disabled={uploadingVisitDoc || updatingVisitDoc}
+              className="text-gray-400 hover:text-gray-600 cursor-pointer"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+
+          <div className="overflow-y-auto grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            {/* LEFT: Attached Visit Documents */}
+            <div className="lg:col-span-7 p-4 rounded-xl bg-gray-50/70 border border-gray-200">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-gray-600 mb-3">
+                Attached Files ({visitDocs.length})
+              </h4>
+
+              {loadingVisitDocs ? (
+                <div className="py-10 flex items-center justify-center gap-2 text-xs text-gray-500">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>Loading visit documents...</span>
+                </div>
+              ) : visitDocs.length === 0 ? (
+                <div className="py-10 text-center text-xs text-gray-500 border border-dashed border-gray-300 rounded-lg bg-white">
+                  No documents attached to this visit yet.
+                </div>
+              ) : (
+                <ul className="space-y-2 max-h-96 overflow-y-auto pr-1">
+                  {visitDocs.map((doc) => {
+                    const docId = doc.id ?? doc.document_id;
+                    const sizeText = formatFileSize(doc.file_size);
+                    return (
+                      <li
+                        key={docId}
+                        className="p-3 rounded-lg border border-gray-200 bg-white flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 hover:border-sentinel-orange/50 transition"
+                      >
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <FileText className="h-4 w-4 text-sentinel-orange shrink-0 mt-0.5" />
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-sentinel-dark truncate">
+                              {doc.document_name ||
+                                doc.original_file_name ||
+                                `Document #${docId}`}
+                            </div>
+                            <div className="text-[11px] text-gray-400">
+                              {[
+                                doc.document_date
+                                  ? new Date(
+                                      doc.document_date
+                                    ).toLocaleDateString("en-IN")
+                                  : "",
+                                sizeText,
+                                doc.uploaded_by_name
+                                  ? `By ${doc.uploaded_by_name}`
+                                  : "",
+                              ]
+                                .filter(Boolean)
+                                .join(" • ") || "Stored in AWS S3"}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => openEditVisitDocModal(doc)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-xs font-medium text-sentinel-dark cursor-pointer"
+                          >
+                            <Pencil className="h-3 w-3 text-sentinel-orange" />
+                            <span>Edit</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleViewVisitDoc(doc)}
+                            disabled={openingVisitDocId === docId}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sentinel-dark text-white text-xs font-medium hover:bg-gray-800 disabled:opacity-50 cursor-pointer"
+                          >
+                            <span>
+                              {openingVisitDocId === docId
+                                ? "Opening..."
+                                : "View"}
+                            </span>
+                            <ExternalLink className="h-3.5 w-3.5" />
+                          </button>
+
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteVisitDoc(doc)}
+                              disabled={
+                                deletingKey === `visit-document-${docId}`
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-medium text-red-700 disabled:opacity-50 cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              <span>Delete</span>
+                            </button>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+
+            {/* RIGHT: Upload Visit Document Form */}
+            <div className="lg:col-span-5 space-y-3">
+              <form
+                onSubmit={handleUploadVisitDoc}
+                className="p-4 rounded-xl bg-gray-50 border border-dashed border-gray-300 space-y-3"
+              >
+                <div className="text-xs font-bold text-sentinel-dark">
+                  Upload Visit Proof / Document
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-gray-700 mb-1">
+                    Document Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={visitDocName}
+                    onChange={(e) => setVisitDocName(e.target.value)}
+                    placeholder="e.g. Visit proof / Acknowledgement"
+                    className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-gray-700 mb-1">
+                    Document Date *
+                  </label>
+                  <input
+                    type="date"
+                    max={todayDate}
+                    required
+                    value={visitDocDate}
+                    onChange={(e) => setVisitDocDate(e.target.value)}
+                    className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-gray-700 mb-1">
+                    Select File (max 10 MB) *
+                  </label>
+                  <input
+                    id="visit-s3-doc-input"
+                    type="file"
+                    required
+                    accept={VISIT_DOC_ACCEPT}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0] || null;
+                      setVisitDocError("");
+                      if (file) {
+                        const fileErr = validateVisitDocFile(file);
+                        if (fileErr) {
+                          setVisitDocError(fileErr);
+                          setVisitDocFile(null);
+                          e.target.value = "";
+                          return;
+                        }
+                        if (!visitDocName) {
+                          setVisitDocName(file.name.replace(/\.[^/.]+$/, ""));
+                        }
+                      }
+                      setVisitDocFile(file);
+                    }}
+                    className="block w-full text-xs text-gray-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sentinel-dark file:text-white hover:file:bg-gray-800 cursor-pointer"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={
+                    !visitDocFile ||
+                    !visitDocName.trim() ||
+                    !visitDocDate ||
+                    uploadingVisitDoc
+                  }
+                  className="w-full py-2.5 px-4 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                >
+                  {uploadingVisitDoc ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <span>Uploading to AWS S3...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Upload className="h-4 w-4" />
+                      <span>Upload Visit Document</span>
+                    </>
+                  )}
+                </button>
+              </form>
+
+              {visitDocSuccess && (
+                <div className="p-3 rounded-lg bg-green-50 border border-green-300 flex items-center gap-2 text-xs text-green-800">
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  <span>{visitDocSuccess}</span>
+                </div>
+              )}
+
+              {visitDocError && (
+                <div className="p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{visitDocError}</span>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  // EDIT VISIT DOCUMENT SUB-MODAL
+  const renderEditVisitDocModal = () => {
+    if (!editingVisitDoc) return null;
+
+    return (
+      <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-60">
+        <div className="bg-white rounded-xl border border-gray-200 shadow-lg max-w-md w-full p-6">
+          <div className="flex items-center justify-between border-b border-gray-200 pb-3 mb-4">
+            <div>
+              <h3 className="text-base font-bold text-sentinel-dark">
+                Edit Visit Document
+              </h3>
+              <p className="text-[11px] text-gray-500 mt-0.5">
+                Update details or optionally replace the file (max 10 MB).
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setEditingVisitDoc(null)}
+              disabled={updatingVisitDoc}
+              className="text-gray-400 hover:text-gray-600 cursor-pointer"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+
+          {editVisitDocError && (
+            <div className="mb-4 p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{editVisitDocError}</span>
+            </div>
+          )}
+
+          <form onSubmit={handleUpdateVisitDoc} className="space-y-4">
+            <div>
+              <label className="block text-xs font-medium text-sentinel-dark mb-1">
+                Document Name *
+              </label>
+              <input
+                type="text"
+                required
+                value={editVisitDocForm.document_name}
+                onChange={(e) =>
+                  setEditVisitDocForm({
+                    ...editVisitDocForm,
+                    document_name: e.target.value,
+                  })
+                }
+                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-sentinel-dark mb-1">
+                Document Date *
+              </label>
+              <input
+                type="date"
+                max={todayDate}
+                required
+                value={editVisitDocForm.document_date}
+                onChange={(e) =>
+                  setEditVisitDocForm({
+                    ...editVisitDocForm,
+                    document_date: e.target.value,
+                  })
+                }
+                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-sentinel-dark mb-1">
+                Replace File (Optional)
+              </label>
+              <input
+                type="file"
+                accept={VISIT_DOC_ACCEPT}
+                onChange={(e) => {
+                  const file = e.target.files?.[0] || null;
+                  setEditVisitDocError("");
+                  if (file) {
+                    const fileErr = validateVisitDocFile(file);
+                    if (fileErr) {
+                      setEditVisitDocError(fileErr);
+                      setEditVisitDocFile(null);
+                      e.target.value = "";
+                      return;
+                    }
+                  }
+                  setEditVisitDocFile(file);
+                }}
+                className="block w-full text-xs text-gray-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sentinel-dark file:text-white hover:file:bg-gray-800 cursor-pointer"
+              />
+              <p className="text-[11px] text-gray-400 mt-1">
+                Leave empty to keep the existing S3 file unchanged.
+              </p>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingVisitDoc(null)}
+                disabled={updatingVisitDoc}
+                className="px-4 py-2 rounded-lg border border-gray-300 text-xs font-medium text-gray-700 hover:bg-gray-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={updatingVisitDoc}
+                className="px-4 py-2 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+              >
+                {updatingVisitDoc ? "Updating..." : "Save Changes"}
               </button>
             </div>
           </form>
@@ -2645,6 +3426,15 @@ export default function Customers() {
                             >
                               <Pencil className="h-3 w-3 text-sentinel-orange" />
                               <span>Edit</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openVisitDocsModal(visit)}
+                              title="Visit Documents"
+                              className="ml-1.5 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-[11px] font-semibold text-sentinel-dark transition cursor-pointer"
+                            >
+                              <Paperclip className="h-3 w-3 text-sentinel-orange" />
+                              <span>Docs</span>
                             </button>
                             {isAdmin && (
                               <button
@@ -3317,6 +4107,8 @@ export default function Customers() {
           </div>
         )}
 
+        {renderVisitDocsModal()}
+        {renderEditVisitDocModal()}
         {renderEditBillModal()}
         {renderHistoryModal()}
       </div>
@@ -3903,6 +4695,8 @@ export default function Customers() {
           onClick={() => {
             setError("");
             setShowModal(true);
+            loadStates();
+            loadDistricts(formData.address.state || "Assam");
           }}
           className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-sm font-semibold transition cursor-pointer"
         >
@@ -4236,107 +5030,9 @@ export default function Customers() {
                 </div>
               </div>
 
-              <div className="pt-1 border-t border-gray-100 space-y-3">
-                <div className="flex items-center gap-1.5 text-xs font-semibold text-sentinel-dark">
-                  <MapPin className="h-3.5 w-3.5 text-sentinel-orange" />
-                  <span>Address (Optional)</span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <input
-                    type="text"
-                    value={formData.address.address_line1}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        address: {
-                          ...formData.address,
-                          address_line1: e.target.value,
-                        },
-                      })
-                    }
-                    placeholder="Address Line 1 (e.g. GS Road)"
-                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
-                  />
-                  <input
-                    type="text"
-                    value={formData.address.address_line2}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        address: {
-                          ...formData.address,
-                          address_line2: e.target.value,
-                        },
-                      })
-                    }
-                    placeholder="Address Line 2 (e.g. Near ABC Mall)"
-                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
-                  />
-                  <input
-                    type="text"
-                    value={formData.address.city}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        address: {
-                          ...formData.address,
-                          city: e.target.value,
-                        },
-                      })
-                    }
-                    placeholder="City (e.g. Guwahati)"
-                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
-                  />
-                  <input
-                    type="text"
-                    value={formData.address.state}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        address: {
-                          ...formData.address,
-                          state: e.target.value,
-                        },
-                      })
-                    }
-                    placeholder="State (e.g. Assam)"
-                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
-                  />
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={6}
-                    value={formData.address.pincode}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        address: {
-                          ...formData.address,
-                          pincode: e.target.value.replace(/\D/g, "").slice(0, 6),
-                        },
-                      })
-                    }
-                    placeholder="Pincode (e.g. 781005)"
-                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
-                  />
-                  <input
-                    type="text"
-                    value={formData.address.country}
-                    onChange={(e) =>
-                      setFormData({
-                        ...formData,
-                        address: {
-                          ...formData.address,
-                          country: e.target.value,
-                        },
-                      })
-                    }
-                    placeholder="Country (e.g. India)"
-                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
-                  />
-                </div>
-              </div>
+              {renderAddressFields(formData.address, (nextAddr) =>
+                setFormData({ ...formData, address: nextAddr })
+              )}
 
               <div className="flex justify-end gap-2 pt-2">
                 <button

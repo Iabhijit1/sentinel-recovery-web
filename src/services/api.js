@@ -113,6 +113,22 @@ export const documentAPI = {
     }),
 };
 
+
+// ==================== 6B. VISIT DOCUMENT APIs ====================
+export const visitDocumentAPI = {
+  upload: (visitId, formData) =>
+    api.post(`/visit-documents/visit/${visitId}`, formData, {
+      headers: { "Content-Type": "multipart/form-data" },
+    }),
+  listByVisit: (visitId) => api.get(`/visit-documents/visit/${visitId}`),
+  getSignedUrl: (id) => api.get(`/visit-documents/url/${id}`),
+  update: (id, formData) =>
+    api.patch(`/visit-documents/update/${id}`, formData, {
+      headers: { "Content-Type": "multipart/form-data" },
+    }),
+};
+
+
 // ==================== 7. ADMIN-ONLY USER MANAGEMENT APIs ====================
 export const userAPI = {
   getAll: () => api.get("/users"),
@@ -137,6 +153,12 @@ export const adminRecordAPI = {
     api.get("/admin/records/deleted/bill", { params }), // { billNo, page, limit }
   restore: (entityType, entityId) =>
     api.patch(`/admin/records/${entityType}/${entityId}/restore`),
+};
+
+// ==================== 10. LOCATION (STATES & DISTRICTS) APIs ====================
+export const locationAPI = {
+  getStates: () => api.get("/locations"),
+  getDistricts: (state) => api.get("/locations", { params: { state } }),
 };
 
 
