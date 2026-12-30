@@ -173,6 +173,11 @@ const formatAddressLines = (rawAddr) => {
 };
 
 
+const formatShortAddress = (rawAddr) => {
+  const a = parseCustomerAddress(rawAddr);
+  return [a.town, a.district].filter(Boolean).join(", ");
+};
+
 const getTodayLocalDate = () => {
   const now = new Date();
   const year = now.getFullYear();
@@ -196,6 +201,9 @@ export default function Customers() {
   const todayDate = getTodayLocalDate();
   const [customers, setCustomers] = useState([]);
   const [searchQuery, setSearchQuery] = useState("");
+  const [filterState, setFilterState] = useState("");
+  const [filterDistrict, setFilterDistrict] = useState("");
+  const [filterTown, setFilterTown] = useState("");
   const [loading, setLoading] = useState(true);
   const [pagination, setPagination] = useState({ total: 0, page: 1, totalPages: 1 });
   const [pageLimit, setPageLimit] = useState(10);
@@ -424,12 +432,21 @@ export default function Customers() {
   const fetchCustomers = async (
     q = searchQuery,
     page = 1,
-    limit = pageLimit
+    limit = pageLimit,
+    filters = {
+      state: filterState,
+      district: filterDistrict,
+      town: filterTown,
+    }
   ) => {
     setLoading(true);
     try {
       const params = { page, limit };
       if (q.trim()) params.q = q.trim();
+      if (filters.state?.trim()) params.state = filters.state.trim();
+      if (filters.district?.trim()) params.district = filters.district.trim();
+      if (filters.town?.trim()) params.town = filters.town.trim();
+
       const res = await customerAPI.search(params);
       const list = res.data.customers || [];
       const sortedCustomers = [...list].sort(
@@ -456,7 +473,8 @@ export default function Customers() {
   useEffect(() => {
     if (hasFetched.current) return;
     hasFetched.current = true;
-    fetchCustomers("", 1, 10);
+    fetchCustomers("", 1, 10, { state: "", district: "", town: "" });
+    loadStates();
   }, []);
 
   // Auto-open customer's bills when redirected from Bills.jsx
@@ -4723,30 +4741,98 @@ export default function Customers() {
         </div>
       )}
 
-      {/* Search Bar */}
-      <form onSubmit={handleSearch} className="flex gap-2">
-        <div className="relative flex-1 max-w-md">
+      {/* Search & Location Filter Bar */}
+      <form
+        onSubmit={handleSearch}
+        className="flex flex-wrap items-center gap-2"
+      >
+        <div className="relative flex-1 min-w-[220px] max-w-sm">
           <Search className="h-4 w-4 text-gray-400 absolute left-3 top-3" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search by customer name, contact person, phone, or email..."
+            placeholder="Search by name, contact, phone, email, or GST..."
             className="pl-10 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
           />
         </div>
+
+        <select
+          value={filterState}
+          onChange={(e) => {
+            const nextState = e.target.value;
+            setFilterState(nextState);
+            setFilterDistrict("");
+            if (nextState) loadDistricts(nextState);
+          }}
+          className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-sentinel-dark focus:border-sentinel-orange focus:outline-none"
+        >
+          <option value="">
+            {loadingStates ? "Loading states..." : "All States"}
+          </option>
+          {statesList.map((st) => (
+            <option key={st} value={st}>
+              {st}
+            </option>
+          ))}
+        </select>
+
+        {filterState ? (
+          <select
+            value={filterDistrict}
+            onChange={(e) => setFilterDistrict(e.target.value)}
+            disabled={loadingDistrictsState === filterState}
+            className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-sentinel-dark focus:border-sentinel-orange focus:outline-none disabled:bg-gray-100 disabled:text-gray-400"
+          >
+            <option value="">
+              {loadingDistrictsState === filterState
+                ? "Loading districts..."
+                : "All Districts"}
+            </option>
+            {(districtsCache[filterState] || []).map((dist) => (
+              <option key={dist} value={dist}>
+                {dist}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <input
+            type="text"
+            value={filterDistrict}
+            onChange={(e) => setFilterDistrict(e.target.value)}
+            placeholder="District"
+            className="w-40 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+          />
+        )}
+
+        <input
+          type="text"
+          value={filterTown}
+          onChange={(e) => setFilterTown(e.target.value)}
+          placeholder="Town"
+          className="w-40 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+        />
+
         <button
           type="submit"
           className="px-4 py-2 rounded-lg bg-sentinel-dark text-white text-sm font-medium hover:bg-gray-800 cursor-pointer"
         >
           Search
         </button>
-        {searchQuery && (
+
+        {(searchQuery || filterState || filterDistrict || filterTown) && (
           <button
             type="button"
             onClick={() => {
               setSearchQuery("");
-              fetchCustomers("", 1, pageLimit);
+              setFilterState("");
+              setFilterDistrict("");
+              setFilterTown("");
+              fetchCustomers("", 1, pageLimit, {
+                state: "",
+                district: "",
+                town: "",
+              });
             }}
             className="px-3 py-2 rounded-lg border border-gray-300 bg-white text-sm text-gray-600 hover:bg-gray-50 cursor-pointer"
           >
@@ -4775,7 +4861,7 @@ export default function Customers() {
                   <th className="py-3 px-4">Contact Person</th>
                   <th className="py-3 px-4">Phone</th>
                   <th className="py-3 px-4">Email</th>
-                  <th className="py-3 px-4">Status</th>
+                  <th className="py-3 px-4">Address</th>
                   <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
               </thead>
@@ -4795,10 +4881,8 @@ export default function Customers() {
                     <td className="py-3 px-4 text-gray-600">
                       {cust.email || "—"}
                     </td>
-                    <td className="py-3 px-4">
-                      <span className="px-2 py-0.5 rounded-full bg-green-100 text-green-800 text-[11px] font-medium capitalize">
-                        {cust.status || "active"}
-                      </span>
+                    <td className="py-3 px-4 text-gray-600">
+                      {formatShortAddress(cust.address) || "—"}
                     </td>
                     <td className="py-3 px-4 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1.5">
