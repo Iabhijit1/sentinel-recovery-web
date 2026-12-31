@@ -7,6 +7,7 @@ import Login from "./pages/Login";
 import Dashboard from "./pages/Dashboard";
 import Customers from "./pages/Customers";
 import Bills from "./pages/Bills";
+import UnverifiedPayments from "./pages/UnverifiedPayments";
 import Users from "./pages/Users";
 import ActivityLogs from "./pages/ActivityLogs";
 import DeletedRecords from "./pages/DeletedRecords";
@@ -39,6 +40,7 @@ export default function App() {
             <Route path="dashboard" element={<Dashboard />} />
             <Route path="customers" element={<Customers />} />
             <Route path="bills" element={<Bills />} />
+            <Route path="unverified-payments" element={<UnverifiedPayments />} />
             <Route
               path="users"
               element={

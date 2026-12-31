@@ -15,6 +15,7 @@ import {
   AlertCircle,
   History,
   Trash2,
+  CreditCard,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { authAPI } from "../services/api";
@@ -133,6 +134,7 @@ export default function Layout() {
   { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { to: "/customers", label: "Customers", icon: Users },
   { to: "/bills", label: "Bills & Documents", icon: FileText },
+  { to: "/unverified-payments", label: "Unverified Payments", icon: CreditCard },
   ...(user?.role === "admin"
     ? [
         { to: "/activity-logs", label: "Activity Logs", icon: History },

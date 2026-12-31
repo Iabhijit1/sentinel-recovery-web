@@ -89,6 +89,18 @@ export const paymentAPI = {
     api.get(`/payments/reference/${encodeURIComponent(referenceId.trim())}`),
 };
 
+// ==================== 4B. UNVERIFIED PAYMENT APIs ====================
+export const unverifiedPaymentAPI = {
+  create: (customerId, data) =>
+    api.post(`/unverified-payments/customer/${customerId}`, data),
+  listByCustomer: (customerId) =>
+    api.get(`/unverified-payments/customer/${customerId}`),
+  update: (id, data) =>
+    api.patch(`/unverified-payments/payments/${id}`, data),
+  remove: (id) =>
+    api.delete(`/unverified-payments/payments/${id}`),
+};
+
 // ==================== 5. BILL VISIT APIs ====================
 export const visitAPI = {
   create: (billId, data) => api.post(`/visits/bill/${billId}`, data),
