@@ -5107,12 +5107,15 @@ export default function Customers() {
                   <th className="py-3 px-4">Email</th>
                   <th className="py-3 px-4">Address</th>
                   <th className="py-3 px-4 text-right whitespace-nowrap">Total Pending</th>
-                  <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-200">
                 {customers.map((cust, index) => (
-                  <tr key={cust.id} className="hover:bg-gray-50">
+                  <tr
+                    key={cust.id}
+                    onClick={() => handleViewCustomer(cust)}
+                    className="cursor-pointer hover:bg-orange-100 transition"
+                  >
                     <td className="py-3 px-4 font-mono text-gray-500">
                       {(pagination.page - 1) * pageLimit + index + 1}
                     </td>
@@ -5137,43 +5140,6 @@ export default function Customers() {
                       }`}
                     >
                       {formatCurrency(cust.total_pending_amount)}
-                    </td>
-                    <td className="py-3 px-4 text-right whitespace-nowrap">
-
-                      <div className="inline-flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => openEditCustomerModal(cust)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-[11px] font-semibold text-sentinel-dark transition cursor-pointer"
-                        >
-                          <Pencil className="h-3 w-3 text-sentinel-orange" />
-                          <span>Edit</span>
-                        </button>
-                        {isAdmin && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              openHistoryModal(
-                                "customer",
-                                cust.id,
-                                cust.customer_name
-                              )
-                            }
-                            title="View Customer History"
-                            className="inline-flex items-center justify-center p-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-sentinel-dark transition cursor-pointer"
-                          >
-                            <History className="h-3.5 w-3.5 text-sentinel-orange" />
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => handleViewCustomer(cust)}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-[11px] font-semibold text-sentinel-dark transition cursor-pointer"
-                        >
-                          <Eye className="h-3.5 w-3.5 text-sentinel-orange" />
-                          <span>View</span>
-                        </button>
-                      </div>
                     </td>
                   </tr>
                 ))}
