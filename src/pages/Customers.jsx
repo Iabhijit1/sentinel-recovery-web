@@ -5020,34 +5020,26 @@ export default function Customers() {
             </option>
           ))}
         </select>
-
-        {filterState ? (
-          <select
-            value={filterDistrict}
-            onChange={(e) => setFilterDistrict(e.target.value)}
-            disabled={loadingDistrictsState === filterState}
-            className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-sentinel-dark focus:border-sentinel-orange focus:outline-none disabled:bg-gray-100 disabled:text-gray-400"
-          >
-            <option value="">
-              {loadingDistrictsState === filterState
-                ? "Loading districts..."
-                : "All Districts"}
+        
+         <select
+          value={filterDistrict}
+          onChange={(e) => setFilterDistrict(e.target.value)}
+          disabled={!filterState || loadingDistrictsState === filterState}
+          className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-sentinel-dark focus:border-sentinel-orange focus:outline-none disabled:bg-gray-100 disabled:text-gray-400 disabled:cursor-not-allowed"
+        >
+          <option value="">
+            {!filterState
+              ? "Select State first"
+              : loadingDistrictsState === filterState
+              ? "Loading districts..."
+              : "All Districts"}
+          </option>
+          {(districtsCache[filterState] || []).map((dist) => (
+            <option key={dist} value={dist}>
+              {dist}
             </option>
-            {(districtsCache[filterState] || []).map((dist) => (
-              <option key={dist} value={dist}>
-                {dist}
-              </option>
-            ))}
-          </select>
-        ) : (
-          <input
-            type="text"
-            value={filterDistrict}
-            onChange={(e) => setFilterDistrict(e.target.value)}
-            placeholder="District"
-            className="w-40 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
-          />
-        )}
+          ))}
+        </select>
 
         <input
           type="text"
