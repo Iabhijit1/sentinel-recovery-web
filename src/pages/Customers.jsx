@@ -211,6 +211,7 @@ export default function Customers() {
   // Customer Bills Pagination State (2nd Page)
   const [customerBillsPage, setCustomerBillsPage] = useState(1);
   const [customerBillsLimit, setCustomerBillsLimit] = useState(10);
+  const [customerBillsSortBy, setCustomerBillsSortBy] = useState("bill_date");
 
   // Add Customer Modal State
   const [showModal, setShowModal] = useState(false);
@@ -952,10 +953,38 @@ export default function Customers() {
     await Promise.all([paymentsPromise, visitsPromise, docsPromise]);
   };
 
+  const loadCustomerBills = async (customerId, sort = customerBillsSortBy) => {
+    setLoadingCustomerBills(true);
+    setDocError("");
+    try {
+      const params = {};
+      if (sort) params.sort_by = sort;
+      const res = await billAPI.getByCustomer(customerId, params);
+      const matched = res.data.bills || res.data.data || [];
+      setCustomerBills(matched);
+      if (res.data?.total_pending_amount !== undefined) {
+        setViewingCustomer((prev) =>
+          prev && String(prev.id) === String(customerId)
+            ? { ...prev, total_pending_amount: res.data.total_pending_amount }
+            : prev
+        );
+      }
+      return matched;
+    } catch (err) {
+      setDocError(
+        err.response?.data?.message || "Could not load bills for this customer."
+      );
+      return [];
+    } finally {
+      setLoadingCustomerBills(false);
+    }
+  };
+
   const handleViewCustomer = async (customer) => {
     setViewingCustomer(customer);
     setCustomerBills([]);
     setCustomerBillsPage(1);
+    setCustomerBillsSortBy("bill_date");
     setSelectedBill(null);
     setActiveBillTab("payments");
     setDocuments([]);
@@ -968,19 +997,16 @@ export default function Customers() {
     setVisitError("");
     setVisitSuccess("");
     setDetailSuccessMsg("");
-    setLoadingCustomerBills(true);
     scrollToTop();
 
-    try {
-      const res = await billAPI.getByCustomer(customer.id);
-      const matched = res.data.bills || res.data.data || [];
-      setCustomerBills(matched);
-    } catch (err) {
-      setDocError(
-        err.response?.data?.message || "Could not load bills for this customer."
-      );
-    } finally {
-      setLoadingCustomerBills(false);
+    await loadCustomerBills(customer.id, "bill_date");
+  };
+
+  const handleCustomerBillsSortChange = (newSort) => {
+    setCustomerBillsSortBy(newSort);
+    setCustomerBillsPage(1);
+    if (viewingCustomer) {
+      loadCustomerBills(viewingCustomer.id, newSort);
     }
   };
 
@@ -1013,6 +1039,7 @@ export default function Customers() {
     setViewingCustomer(null);
     setCustomerBills([]);
     setCustomerBillsPage(1);
+    setCustomerBillsSortBy("bill_date");
     setSelectedBill(null);
     setActiveBillTab("payments");
     setDocuments([]);
@@ -1077,7 +1104,9 @@ export default function Customers() {
       const createRes = await billAPI.create(payload);
 
       // Refresh customer's bills so the newly created bill appears immediately
-      const billsRes = await billAPI.getByCustomer(viewingCustomer.id);
+      const billsRes = await billAPI.getByCustomer(viewingCustomer.id, {
+        sort_by: customerBillsSortBy,
+      });
       const updatedBills = billsRes.data.bills || billsRes.data.data || [];
       setCustomerBills(updatedBills);
       setCustomerBillsPage(1);
@@ -1958,7 +1987,9 @@ export default function Customers() {
       if (entityType === "bill" && viewingCustomer) {
         handleBackToBills();
         setDetailSuccessMsg(msg);
-        const billsRes = await billAPI.getByCustomer(viewingCustomer.id);
+        const billsRes = await billAPI.getByCustomer(viewingCustomer.id, {
+          sort_by: customerBillsSortBy,
+        });
         setCustomerBills(billsRes.data.bills || billsRes.data.data || []);
       } else if (entityType === "payment" && selectedBill) {
         setPaymentSuccess(msg);
@@ -4325,6 +4356,11 @@ export default function Customers() {
       .filter(Boolean)
       .join(" • ");
     const customerAddressLines = formatAddressLines(viewingCustomer.address);
+    const customerTotalPending = loadingCustomerBills
+      ? Number(viewingCustomer.total_pending_amount || 0)
+      : round2(
+          customerBills.reduce((sum, bill) => sum + getBillPending(bill), 0)
+        );
 
     return (
       <div className="space-y-6">
@@ -4372,17 +4408,49 @@ export default function Customers() {
             </div>
           </div>
 
-          {/* Red Region: Address */}
-          {customerAddressLines.length > 0 && (
-            <div className="lg:mr-auto flex items-start gap-2 text-xs text-gray-600 bg-white border border-gray-200 rounded-lg px-3.5 py-2 max-w-md">
-              <MapPin className="h-4 w-4 text-sentinel-orange shrink-0 mt-0.5" />
-              <div className="leading-relaxed">
-                {customerAddressLines.map((line, idx) => (
-                  <div key={idx}>{line}</div>
-                ))}
+          {/* Address & Total Pending */}
+          <div className="lg:mr-auto flex flex-wrap items-center gap-2.5">
+            {customerAddressLines.length > 0 && (
+              <div className="flex items-start gap-2 text-xs text-gray-600 bg-white border border-gray-200 rounded-lg px-3.5 py-2 max-w-md">
+                <MapPin className="h-4 w-4 text-sentinel-orange shrink-0 mt-0.5" />
+                <div className="leading-relaxed">
+                  {customerAddressLines.map((line, idx) => (
+                    <div key={idx}>{line}</div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div
+              className={`flex items-center gap-2 rounded-lg border px-3.5 py-2 ${
+                customerTotalPending > 0
+                  ? "bg-red-50 border-red-200"
+                  : "bg-green-50 border-green-200"
+              }`}
+            >
+              <AlertCircle
+                className={`h-4 w-4 shrink-0 ${
+                  customerTotalPending > 0 ? "text-red-600" : "text-green-600"
+                }`}
+              />
+              <div className="leading-tight">
+                <div
+                  className={`text-[10px] font-semibold uppercase tracking-wider ${
+                    customerTotalPending > 0 ? "text-red-700" : "text-green-700"
+                  }`}
+                >
+                  Total Pending
+                </div>
+                <div
+                  className={`text-sm font-bold font-mono ${
+                    customerTotalPending > 0 ? "text-red-800" : "text-green-800"
+                  }`}
+                >
+                  {formatCurrency(customerTotalPending)}
+                </div>
               </div>
             </div>
-          )}
+          </div>
 
           <div className="flex items-center gap-2 self-start lg:self-auto shrink-0">
             <button
@@ -4491,10 +4559,19 @@ export default function Customers() {
           </div>
         ) : (
           <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-gray-200 flex items-center justify-between">
+            <div className="px-5 py-3.5 border-b border-gray-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <h2 className="text-xs font-bold uppercase tracking-wider text-gray-600">
                 Customer Bills ({customerBills.length}) — Select a bill to open full details, payments, visits & S3 documents
               </h2>
+
+              <select
+                value={customerBillsSortBy}
+                onChange={(e) => handleCustomerBillsSortChange(e.target.value)}
+                className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-sentinel-dark focus:border-sentinel-orange focus:outline-none self-start sm:self-auto cursor-pointer"
+              >
+                <option value="bill_date">Sort by: Bill Date</option>
+                <option value="pending_amount">Sort by: Pending Amount</option>
+              </select>
             </div>
 
             <div className="overflow-x-auto">
@@ -5029,6 +5106,7 @@ export default function Customers() {
                   <th className="py-3 px-4">Phone</th>
                   <th className="py-3 px-4">Email</th>
                   <th className="py-3 px-4">Address</th>
+                  <th className="py-3 px-4 text-right whitespace-nowrap">Total Pending</th>
                   <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
               </thead>
@@ -5051,7 +5129,17 @@ export default function Customers() {
                     <td className="py-3 px-4 text-gray-600">
                       {formatShortAddress(cust.address) || "—"}
                     </td>
+                    <td
+                      className={`py-3 px-4 text-right font-mono whitespace-nowrap ${
+                        Number(cust.total_pending_amount || 0) > 0
+                          ? "font-semibold text-red-700"
+                          : "text-gray-500"
+                      }`}
+                    >
+                      {formatCurrency(cust.total_pending_amount)}
+                    </td>
                     <td className="py-3 px-4 text-right whitespace-nowrap">
+
                       <div className="inline-flex items-center gap-1.5">
                         <button
                           type="button"

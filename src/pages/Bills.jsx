@@ -103,6 +103,7 @@ export default function Bills() {
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  const [sortBy, setSortBy] = useState("bill_date");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [minAmount, setMinAmount] = useState("");
@@ -251,6 +252,7 @@ export default function Bills() {
   const hasActiveFilters = Boolean(
     searchQuery.trim() ||
       statusFilter ||
+      sortBy !== "bill_date" ||
       dateFrom ||
       dateTo ||
       minAmount !== "" ||
@@ -317,13 +319,15 @@ export default function Bills() {
       date_to: dateTo,
       min_amount: minAmount,
       max_amount: maxAmount,
-    }
+    },
+    sort = sortBy
   ) => {
     setLoading(true);
     try {
       const params = { page, limit };
       if (q.trim()) params.q = q.trim();
       if (status) params.status = status;
+      if (sort) params.sort_by = sort;
       if (rangeFilters.date_from) params.date_from = rangeFilters.date_from;
       if (rangeFilters.date_to) params.date_to = rangeFilters.date_to;
       if (rangeFilters.min_amount !== "" && rangeFilters.min_amount !== null) {
@@ -628,20 +632,46 @@ export default function Bills() {
     fetchBills(searchQuery, newStatus, 1, pageLimit);
   };
 
+  const handleSortChange = (newSort) => {
+    setSortBy(newSort);
+    if (!validateRangeFilters()) return;
+    fetchBills(
+      searchQuery,
+      statusFilter,
+      1,
+      pageLimit,
+      {
+        date_from: dateFrom,
+        date_to: dateTo,
+        min_amount: minAmount,
+        max_amount: maxAmount,
+      },
+      newSort
+    );
+  };
+
   const handleResetFilters = () => {
     setSearchQuery("");
     setStatusFilter("");
+    setSortBy("bill_date");
     setDateFrom("");
     setDateTo("");
     setMinAmount("");
     setMaxAmount("");
     setPageError("");
-    fetchBills("", "", 1, pageLimit, {
-      date_from: "",
-      date_to: "",
-      min_amount: "",
-      max_amount: "",
-    });
+    fetchBills(
+      "",
+      "",
+      1,
+      pageLimit,
+      {
+        date_from: "",
+        date_to: "",
+        min_amount: "",
+        max_amount: "",
+      },
+      "bill_date"
+    );
   };
 
   const handleLimitChange = (e) => {
@@ -3544,6 +3574,14 @@ export default function Bills() {
             <option value="pending">Pending</option>
             <option value="partially_paid">Partially Paid</option>
             <option value="paid">Paid</option>
+          </select>
+          <select
+            value={sortBy}
+            onChange={(e) => handleSortChange(e.target.value)}
+            className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-sentinel-dark focus:border-sentinel-orange focus:outline-none"
+          >
+            <option value="bill_date">Sort by: Bill Date</option>
+            <option value="pending_amount">Sort by: Pending Amount</option>
           </select>
 
           <div className="flex items-center gap-2">
