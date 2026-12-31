@@ -208,8 +208,12 @@ export default function Customers() {
   const [pagination, setPagination] = useState({ total: 0, page: 1, totalPages: 1 });
   const [pageLimit, setPageLimit] = useState(10);
 
-  // Customer Bills Pagination State (2nd Page)
-  const [customerBillsPage, setCustomerBillsPage] = useState(1);
+  // Customer Bills Pagination State (2nd Page - Server Side)
+  const [customerBillsPagination, setCustomerBillsPagination] = useState({
+    total: 0,
+    page: 1,
+    totalPages: 1,
+  });
   const [customerBillsLimit, setCustomerBillsLimit] = useState(10);
   const [customerBillsSortBy, setCustomerBillsSortBy] = useState("bill_date");
 
@@ -953,15 +957,31 @@ export default function Customers() {
     await Promise.all([paymentsPromise, visitsPromise, docsPromise]);
   };
 
-  const loadCustomerBills = async (customerId, sort = customerBillsSortBy) => {
+  const loadCustomerBills = async (
+    customerId,
+    sort = customerBillsSortBy,
+    page = 1,
+    limit = customerBillsLimit
+  ) => {
     setLoadingCustomerBills(true);
     setDocError("");
     try {
-      const params = {};
+      const params = { page, limit };
       if (sort) params.sort_by = sort;
       const res = await billAPI.getByCustomer(customerId, params);
       const matched = res.data.bills || res.data.data || [];
       setCustomerBills(matched);
+
+      const apiPag = res.data.pagination || {};
+      const total = Number(apiPag.total ?? matched.length);
+      const currentPage = Number(apiPag.page ?? apiPag.currentPage ?? page);
+      const totalPages = Number(
+        apiPag.totalPages ??
+          apiPag.total_pages ??
+          Math.max(1, Math.ceil(total / limit))
+      );
+      setCustomerBillsPagination({ total, page: currentPage, totalPages });
+
       if (res.data?.total_pending_amount !== undefined) {
         setViewingCustomer((prev) =>
           prev && String(prev.id) === String(customerId)
@@ -983,7 +1003,7 @@ export default function Customers() {
   const handleViewCustomer = async (customer) => {
     setViewingCustomer(customer);
     setCustomerBills([]);
-    setCustomerBillsPage(1);
+    setCustomerBillsPagination({ total: 0, page: 1, totalPages: 1 });
     setCustomerBillsSortBy("bill_date");
     setSelectedBill(null);
     setActiveBillTab("payments");
@@ -999,15 +1019,39 @@ export default function Customers() {
     setDetailSuccessMsg("");
     scrollToTop();
 
-    await loadCustomerBills(customer.id, "bill_date");
+    await loadCustomerBills(customer.id, "bill_date", 1, customerBillsLimit);
   };
 
   const handleCustomerBillsSortChange = (newSort) => {
     setCustomerBillsSortBy(newSort);
-    setCustomerBillsPage(1);
     if (viewingCustomer) {
-      loadCustomerBills(viewingCustomer.id, newSort);
+      loadCustomerBills(viewingCustomer.id, newSort, 1, customerBillsLimit);
     }
+  };
+
+  const handleCustomerBillsLimitChange = (e) => {
+    const newLimit = Number(e.target.value);
+    setCustomerBillsLimit(newLimit);
+    if (viewingCustomer) {
+      loadCustomerBills(viewingCustomer.id, customerBillsSortBy, 1, newLimit);
+    }
+  };
+
+  const handleCustomerBillsPageChange = (newPage) => {
+    if (
+      !viewingCustomer ||
+      newPage < 1 ||
+      newPage > customerBillsPagination.totalPages ||
+      loadingCustomerBills
+    ) {
+      return;
+    }
+    loadCustomerBills(
+      viewingCustomer.id,
+      customerBillsSortBy,
+      newPage,
+      customerBillsLimit
+    );
   };
 
   const handleBackToBills = () => {
@@ -1038,7 +1082,7 @@ export default function Customers() {
   const handleBackToCustomers = () => {
     setViewingCustomer(null);
     setCustomerBills([]);
-    setCustomerBillsPage(1);
+    setCustomerBillsPagination({ total: 0, page: 1, totalPages: 1 });
     setCustomerBillsSortBy("bill_date");
     setSelectedBill(null);
     setActiveBillTab("payments");
@@ -1104,12 +1148,12 @@ export default function Customers() {
       const createRes = await billAPI.create(payload);
 
       // Refresh customer's bills so the newly created bill appears immediately
-      const billsRes = await billAPI.getByCustomer(viewingCustomer.id, {
-        sort_by: customerBillsSortBy,
-      });
-      const updatedBills = billsRes.data.bills || billsRes.data.data || [];
-      setCustomerBills(updatedBills);
-      setCustomerBillsPage(1);
+      const updatedBills = await loadCustomerBills(
+        viewingCustomer.id,
+        customerBillsSortBy,
+        1,
+        customerBillsLimit
+      );
 
       const createdId =
         createRes.data?.bill?.bill_id ||
@@ -1987,10 +2031,12 @@ export default function Customers() {
       if (entityType === "bill" && viewingCustomer) {
         handleBackToBills();
         setDetailSuccessMsg(msg);
-        const billsRes = await billAPI.getByCustomer(viewingCustomer.id, {
-          sort_by: customerBillsSortBy,
-        });
-        setCustomerBills(billsRes.data.bills || billsRes.data.data || []);
+        await loadCustomerBills(
+          viewingCustomer.id,
+          customerBillsSortBy,
+          customerBillsPagination.page,
+          customerBillsLimit
+        );
       } else if (entityType === "payment" && selectedBill) {
         setPaymentSuccess(msg);
         await loadPaymentsForBill(getBillId(selectedBill));
@@ -4339,15 +4385,8 @@ export default function Customers() {
 
   // 2ND: CUSTOMER BILLS LIST VIEW
   if (viewingCustomer) {
-    const totalCustomerBills = customerBills.length;
-    const totalCustomerBillsPages = Math.max(
-      1,
-      Math.ceil(totalCustomerBills / customerBillsLimit)
-    );
-    const paginatedCustomerBills = customerBills.slice(
-      (customerBillsPage - 1) * customerBillsLimit,
-      customerBillsPage * customerBillsLimit
-    );
+    const totalCustomerBills = customerBillsPagination.total;
+    const totalCustomerBillsPages = customerBillsPagination.totalPages;
     const customerContactMeta = [
       viewingCustomer.contact_person_name,
       viewingCustomer.phone_number,
@@ -4356,11 +4395,13 @@ export default function Customers() {
       .filter(Boolean)
       .join(" • ");
     const customerAddressLines = formatAddressLines(viewingCustomer.address);
-    const customerTotalPending = loadingCustomerBills
-      ? Number(viewingCustomer.total_pending_amount || 0)
-      : round2(
-          customerBills.reduce((sum, bill) => sum + getBillPending(bill), 0)
-        );
+    const customerTotalPending =
+      viewingCustomer.total_pending_amount !== undefined &&
+      viewingCustomer.total_pending_amount !== null
+        ? Number(viewingCustomer.total_pending_amount)
+        : round2(
+            customerBills.reduce((sum, bill) => sum + getBillPending(bill), 0)
+          );
 
     return (
       <div className="space-y-6">
@@ -4561,7 +4602,7 @@ export default function Customers() {
           <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
             <div className="px-5 py-3.5 border-b border-gray-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <h2 className="text-xs font-bold uppercase tracking-wider text-gray-600">
-                Customer Bills ({customerBills.length}) — Select a bill to open full details, payments, visits & S3 documents
+                Customer Bills ({totalCustomerBills}) — Select a bill to open full details, payments, visits & S3 documents
               </h2>
 
               <select
@@ -4589,7 +4630,7 @@ export default function Customers() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-200">
-                  {paginatedCustomerBills.map((bill) => {
+                  {customerBills.map((bill) => {
                     const billId = getBillId(bill);
                     const pending = getBillPending(bill);
 
@@ -4667,12 +4708,12 @@ export default function Customers() {
                 <div>
                   Showing{" "}
                   <strong className="text-sentinel-dark">
-                    {(customerBillsPage - 1) * customerBillsLimit + 1}
+                    {(customerBillsPagination.page - 1) * customerBillsLimit + 1}
                   </strong>
                   –
                   <strong className="text-sentinel-dark">
                     {Math.min(
-                      customerBillsPage * customerBillsLimit,
+                      customerBillsPagination.page * customerBillsLimit,
                       totalCustomerBills
                     )}
                   </strong>{" "}
@@ -4694,10 +4735,7 @@ export default function Customers() {
                     <select
                       id="customer-bills-page-limit"
                       value={customerBillsLimit}
-                      onChange={(e) => {
-                        setCustomerBillsLimit(Number(e.target.value));
-                        setCustomerBillsPage(1);
-                      }}
+                      onChange={handleCustomerBillsLimitChange}
                       className="rounded-lg border border-gray-300 bg-white px-2 py-1 text-xs font-medium text-sentinel-dark focus:border-sentinel-orange focus:outline-none cursor-pointer"
                     >
                       {PAGE_LIMIT_OPTIONS.map((opt) => (
@@ -4712,9 +4750,11 @@ export default function Customers() {
                     <button
                       type="button"
                       onClick={() =>
-                        setCustomerBillsPage((p) => Math.max(1, p - 1))
+                        handleCustomerBillsPageChange(
+                          customerBillsPagination.page - 1
+                        )
                       }
-                      disabled={customerBillsPage <= 1}
+                      disabled={customerBillsPagination.page <= 1}
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-xs font-semibold text-sentinel-dark disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                     >
                       <ChevronLeft className="h-3.5 w-3.5" />
@@ -4722,17 +4762,20 @@ export default function Customers() {
                     </button>
 
                     <span className="px-2 font-medium text-sentinel-dark">
-                      Page {customerBillsPage} of {totalCustomerBillsPages}
+                      Page {customerBillsPagination.page} of{" "}
+                      {totalCustomerBillsPages}
                     </span>
 
                     <button
                       type="button"
                       onClick={() =>
-                        setCustomerBillsPage((p) =>
-                          Math.min(totalCustomerBillsPages, p + 1)
+                        handleCustomerBillsPageChange(
+                          customerBillsPagination.page + 1
                         )
                       }
-                      disabled={customerBillsPage >= totalCustomerBillsPages}
+                      disabled={
+                        customerBillsPagination.page >= totalCustomerBillsPages
+                      }
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-xs font-semibold text-sentinel-dark disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                     >
                       <span>Next</span>
