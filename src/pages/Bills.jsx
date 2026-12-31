@@ -26,6 +26,7 @@ import {
   ArrowLeft,
   MessageSquare,
   User,
+  Phone,
   Trash2,
   History,
 } from "lucide-react";
@@ -35,6 +36,7 @@ import {
   documentAPI,
   paymentAPI,
   visitAPI,
+  visitDocumentAPI,
   adminRecordAPI,
 } from "../services/api";
 import { useAuth } from "../context/AuthContext";
@@ -52,6 +54,27 @@ const PAYMENT_MODES = [
 ];
 
 const PAGE_LIMIT_OPTIONS = [10, 25, 50, 75, 100];
+
+const VISIT_DOC_MAX_BYTES = 10 * 1024 * 1024; // 10 MB
+const VISIT_DOC_ACCEPT = ".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.xls,.xlsx";
+const VISIT_DOC_MIME_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "application/pdf",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.ms-excel",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+]);
+
+const formatFileSize = (bytes) => {
+  const num = Number(bytes);
+  if (!Number.isFinite(num) || num <= 0) return "";
+  if (num < 1024) return `${num} B`;
+  if (num < 1024 * 1024) return `${(num / 1024).toFixed(1)} KB`;
+  return `${(num / (1024 * 1024)).toFixed(2)} MB`;
+};
 
 const getTodayLocalDate = () => {
   const now = new Date();
@@ -155,10 +178,36 @@ export default function Bills() {
   const [visitForm, setVisitForm] = useState({
     visitor_person_name: "",
     visit_date: todayDate,
+    meet_with: "",
+    designation: "",
+    contact_number: "",
     remarks: "",
+    remarks_2: "",
   });
   const [savingVisit, setSavingVisit] = useState(false);
   const [visitModalError, setVisitModalError] = useState("");
+
+  // Visit Documents (AWS S3) Modal state
+  const [activeVisitForDocs, setActiveVisitForDocs] = useState(null);
+  const [visitDocs, setVisitDocs] = useState([]);
+  const [loadingVisitDocs, setLoadingVisitDocs] = useState(false);
+  const [visitDocFile, setVisitDocFile] = useState(null);
+  const [visitDocName, setVisitDocName] = useState("");
+  const [visitDocDate, setVisitDocDate] = useState(todayDate);
+  const [uploadingVisitDoc, setUploadingVisitDoc] = useState(false);
+  const [visitDocError, setVisitDocError] = useState("");
+  const [visitDocSuccess, setVisitDocSuccess] = useState("");
+  const [openingVisitDocId, setOpeningVisitDocId] = useState(null);
+
+  // Edit Visit Document Modal state
+  const [editingVisitDoc, setEditingVisitDoc] = useState(null);
+  const [editVisitDocForm, setEditVisitDocForm] = useState({
+    document_name: "",
+    document_date: "",
+  });
+  const [editVisitDocFile, setEditVisitDocFile] = useState(null);
+  const [updatingVisitDoc, setUpdatingVisitDoc] = useState(false);
+  const [editVisitDocError, setEditVisitDocError] = useState("");
 
   // Search Payment by Reference / UTR ID Modal state
   const [showRefModal, setShowRefModal] = useState(false);
@@ -488,6 +537,8 @@ export default function Bills() {
     setEditingPayment(null);
     setShowVisitModal(false);
     setEditingVisit(null);
+    setActiveVisitForDocs(null);
+    setEditingVisitDoc(null);
     scrollToTop();
   };
 
@@ -916,7 +967,11 @@ export default function Bills() {
     setVisitForm({
       visitor_person_name: "",
       visit_date: todayDate,
+      meet_with: "",
+      designation: "",
+      contact_number: "",
       remarks: "",
+      remarks_2: "",
     });
     setShowVisitModal(true);
   };
@@ -927,7 +982,11 @@ export default function Bills() {
     setVisitForm({
       visitor_person_name: visit.visitor_person_name || "",
       visit_date: toDateInputValue(visit.visit_date),
+      meet_with: visit.meet_with || "",
+      designation: visit.designation || "",
+      contact_number: visit.contact_number || "",
       remarks: visit.remarks || "",
+      remarks_2: visit.remarks_2 || "",
     });
     setShowVisitModal(true);
   };
@@ -949,7 +1008,11 @@ export default function Bills() {
 
     const billId = getBillId(selectedBill);
     const trimmedName = visitForm.visitor_person_name.trim();
+    const trimmedMeetWith = visitForm.meet_with.trim();
+    const trimmedDesignation = visitForm.designation.trim();
+    const trimmedContact = visitForm.contact_number.trim();
     const trimmedRemarks = visitForm.remarks.trim();
+    const trimmedRemarks2 = visitForm.remarks_2.trim();
 
     if (!trimmedName) {
       setVisitModalError("Visitor Name is required.");
@@ -969,7 +1032,11 @@ export default function Bills() {
         const payload = {};
         const originalName = (editingVisit.visitor_person_name || "").trim();
         const originalDate = toDateInputValue(editingVisit.visit_date);
+        const originalMeetWith = (editingVisit.meet_with || "").trim();
+        const originalDesignation = (editingVisit.designation || "").trim();
+        const originalContact = (editingVisit.contact_number || "").trim();
         const originalRemarks = (editingVisit.remarks || "").trim();
+        const originalRemarks2 = (editingVisit.remarks_2 || "").trim();
 
         if (trimmedName !== originalName) {
           payload.visitor_person_name = trimmedName;
@@ -977,8 +1044,20 @@ export default function Bills() {
         if (visitForm.visit_date !== originalDate) {
           payload.visit_date = visitForm.visit_date;
         }
+        if (trimmedMeetWith !== originalMeetWith) {
+          payload.meet_with = trimmedMeetWith || null;
+        }
+        if (trimmedDesignation !== originalDesignation) {
+          payload.designation = trimmedDesignation || null;
+        }
+        if (trimmedContact !== originalContact) {
+          payload.contact_number = trimmedContact || null;
+        }
         if (trimmedRemarks !== originalRemarks) {
           payload.remarks = trimmedRemarks || null;
+        }
+        if (trimmedRemarks2 !== originalRemarks2) {
+          payload.remarks_2 = trimmedRemarks2 || null;
         }
 
         if (Object.keys(payload).length === 0) {
@@ -995,9 +1074,11 @@ export default function Bills() {
           visitor_person_name: trimmedName,
           visit_date: visitForm.visit_date,
         };
-        if (trimmedRemarks) {
-          payload.remarks = trimmedRemarks;
-        }
+        if (trimmedMeetWith) payload.meet_with = trimmedMeetWith;
+        if (trimmedDesignation) payload.designation = trimmedDesignation;
+        if (trimmedContact) payload.contact_number = trimmedContact;
+        if (trimmedRemarks) payload.remarks = trimmedRemarks;
+        if (trimmedRemarks2) payload.remarks_2 = trimmedRemarks2;
         res = await visitAPI.create(billId, payload);
       }
 
@@ -1019,6 +1100,257 @@ export default function Bills() {
       );
     } finally {
       setSavingVisit(false);
+    }
+  };
+
+  // ==================== VISIT DOCUMENTS (S3) HANDLERS ====================
+  const validateVisitDocFile = (file) => {
+    if (!file) return "Please select a file.";
+    if (file.size > VISIT_DOC_MAX_BYTES) {
+      return "File size exceeds the 10 MB limit.";
+    }
+    if (file.type && !VISIT_DOC_MIME_TYPES.has(file.type)) {
+      return "Unsupported file type. Allowed: PDF, JPG, PNG, WebP, DOC, DOCX, XLS, XLSX.";
+    }
+    return "";
+  };
+
+  const loadVisitDocs = async (visitId) => {
+    setLoadingVisitDocs(true);
+    setVisitDocError("");
+    try {
+      const res = await visitDocumentAPI.listByVisit(visitId);
+      const list = Array.isArray(res.data)
+        ? res.data
+        : res.data?.data || res.data?.documents || [];
+      setVisitDocs(Array.isArray(list) ? list : []);
+    } catch (err) {
+      setVisitDocError(
+        err.response?.data?.message || "Failed to load visit documents."
+      );
+      setVisitDocs([]);
+    } finally {
+      setLoadingVisitDocs(false);
+    }
+  };
+
+  const openVisitDocsModal = (visit) => {
+    setActiveVisitForDocs(visit);
+    setVisitDocs([]);
+    setVisitDocFile(null);
+    setVisitDocName("");
+    setVisitDocDate(todayDate);
+    setVisitDocError("");
+    setVisitDocSuccess("");
+    setEditingVisitDoc(null);
+    setEditVisitDocFile(null);
+    setEditVisitDocError("");
+    loadVisitDocs(visit.id);
+  };
+
+  const closeVisitDocsModal = () => {
+    if (uploadingVisitDoc || updatingVisitDoc) return;
+    setActiveVisitForDocs(null);
+    setVisitDocs([]);
+    setVisitDocFile(null);
+    setVisitDocName("");
+    setVisitDocError("");
+    setVisitDocSuccess("");
+    setEditingVisitDoc(null);
+    setEditVisitDocFile(null);
+    setEditVisitDocError("");
+  };
+
+  const handleUploadVisitDoc = async (e) => {
+    e.preventDefault();
+    if (!activeVisitForDocs) return;
+
+    setVisitDocError("");
+    setVisitDocSuccess("");
+
+    const fileErr = validateVisitDocFile(visitDocFile);
+    if (fileErr) {
+      setVisitDocError(fileErr);
+      return;
+    }
+    if (!visitDocName.trim() || !visitDocDate) {
+      setVisitDocError("Document name and date are required.");
+      return;
+    }
+    if (visitDocDate > todayDate) {
+      setVisitDocError("Document date cannot be in the future.");
+      return;
+    }
+
+    setUploadingVisitDoc(true);
+    try {
+      const formDataUpload = new FormData();
+      formDataUpload.append("file", visitDocFile);
+      formDataUpload.append("document_name", visitDocName.trim());
+      formDataUpload.append("document_date", visitDocDate);
+
+      const res = await visitDocumentAPI.upload(
+        activeVisitForDocs.id,
+        formDataUpload
+      );
+      setVisitDocSuccess(
+        res.data?.message || "Visit document uploaded successfully!"
+      );
+      setVisitDocFile(null);
+      setVisitDocName("");
+      setVisitDocDate(todayDate);
+      const input = document.getElementById("bills-visit-s3-doc-input");
+      if (input) input.value = "";
+
+      await loadVisitDocs(activeVisitForDocs.id);
+    } catch (err) {
+      setVisitDocError(
+        err.response?.data?.message ||
+          "Upload failed. Check file type, 10 MB limit, and metadata."
+      );
+    } finally {
+      setUploadingVisitDoc(false);
+    }
+  };
+
+  const handleViewVisitDoc = async (doc) => {
+    const docId = doc.id ?? doc.document_id;
+    if (!docId) return;
+    setVisitDocError("");
+    setOpeningVisitDocId(docId);
+    try {
+      const res = await visitDocumentAPI.getSignedUrl(docId);
+      const signedUrl =
+        res.data?.url || res.data?.signedUrl || res.data?.data?.url;
+      if (signedUrl) {
+        window.open(signedUrl, "_blank", "noopener,noreferrer");
+      } else {
+        setVisitDocError("Signed URL was not returned by the server.");
+      }
+    } catch (err) {
+      setVisitDocError(
+        err.response?.data?.message ||
+          "Could not generate temporary link for this visit document."
+      );
+    } finally {
+      setOpeningVisitDocId(null);
+    }
+  };
+
+  const openEditVisitDocModal = (doc) => {
+    setEditVisitDocError("");
+    setEditingVisitDoc(doc);
+    setEditVisitDocForm({
+      document_name: doc.document_name || doc.original_file_name || "",
+      document_date: toDateInputValue(doc.document_date || doc.created_at),
+    });
+    setEditVisitDocFile(null);
+  };
+
+  const handleUpdateVisitDoc = async (e) => {
+    e.preventDefault();
+    if (!editingVisitDoc || !activeVisitForDocs) return;
+
+    setEditVisitDocError("");
+
+    const trimmedName = editVisitDocForm.document_name.trim();
+    const originalName = (
+      editingVisitDoc.document_name ||
+      editingVisitDoc.original_file_name ||
+      ""
+    ).trim();
+    const originalDate = toDateInputValue(
+      editingVisitDoc.document_date || editingVisitDoc.created_at
+    );
+
+    if (!trimmedName) {
+      setEditVisitDocError("Document Name cannot be empty.");
+      return;
+    }
+    if (
+      editVisitDocForm.document_date &&
+      editVisitDocForm.document_date > todayDate
+    ) {
+      setEditVisitDocError("Document Date cannot be in the future.");
+      return;
+    }
+    if (editVisitDocFile) {
+      const fileErr = validateVisitDocFile(editVisitDocFile);
+      if (fileErr) {
+        setEditVisitDocError(fileErr);
+        return;
+      }
+    }
+
+    const uploadData = new FormData();
+    let hasChanges = false;
+
+    if (trimmedName !== originalName) {
+      uploadData.append("document_name", trimmedName);
+      hasChanges = true;
+    }
+    if (
+      editVisitDocForm.document_date &&
+      editVisitDocForm.document_date !== originalDate
+    ) {
+      uploadData.append("document_date", editVisitDocForm.document_date);
+      hasChanges = true;
+    }
+    if (editVisitDocFile) {
+      uploadData.append("file", editVisitDocFile);
+      hasChanges = true;
+    }
+
+    if (!hasChanges) {
+      setEditVisitDocError(
+        "No changes detected. Update the name, date, or choose a replacement file."
+      );
+      return;
+    }
+
+    const docId = editingVisitDoc.id ?? editingVisitDoc.document_id;
+    setUpdatingVisitDoc(true);
+    try {
+      const res = await visitDocumentAPI.update(docId, uploadData);
+      setVisitDocSuccess(
+        res.data?.message || "Visit document updated successfully!"
+      );
+      setEditingVisitDoc(null);
+      setEditVisitDocFile(null);
+      await loadVisitDocs(activeVisitForDocs.id);
+    } catch (err) {
+      setEditVisitDocError(
+        err.response?.data?.message ||
+          "Unable to update visit document. Please verify the fields."
+      );
+    } finally {
+      setUpdatingVisitDoc(false);
+    }
+  };
+
+  const handleDeleteVisitDoc = async (doc) => {
+    if (!isAdmin || !activeVisitForDocs) return;
+    const docId = doc.id ?? doc.document_id;
+    const label =
+      doc.document_name || doc.original_file_name || `Document #${docId}`;
+    if (!window.confirm(`Soft-delete visit document "${label}"?`)) return;
+
+    const key = `visit-document-${docId}`;
+    setDeletingKey(key);
+    setVisitDocError("");
+    setVisitDocSuccess("");
+    try {
+      const res = await adminRecordAPI.softDelete("visit-document", docId);
+      setVisitDocSuccess(
+        res.data?.message || `"${label}" moved to Recycle Bin.`
+      );
+      await loadVisitDocs(activeVisitForDocs.id);
+    } catch (err) {
+      setVisitDocError(
+        err.response?.data?.message || "Unable to delete visit document."
+      );
+    } finally {
+      setDeletingKey(null);
     }
   };
 
@@ -1411,6 +1743,394 @@ export default function Bills() {
                 className="px-4 py-2 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
               >
                 {updatingBill ? "Updating..." : "Save Changes"}
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    );
+  };
+
+  // ==================== VISIT DOCUMENTS MODAL ====================
+  const renderVisitDocsModal = () => {
+    if (!activeVisitForDocs) return null;
+
+    return (
+      <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+        <div className="bg-white rounded-xl border border-gray-200 shadow-lg max-w-4xl w-full p-6 max-h-[88vh] flex flex-col">
+          <div className="flex items-center justify-between border-b border-gray-200 pb-3 mb-4 shrink-0">
+            <div>
+              <h3 className="text-base font-bold text-sentinel-dark flex items-center gap-2">
+                <Paperclip className="h-4 w-4 text-sentinel-orange" />
+                <span>
+                  Visit Documents • {activeVisitForDocs.visitor_person_name}
+                </span>
+              </h3>
+              <p className="text-[11px] text-gray-500 mt-0.5">
+                {selectedBill?.bill_number
+                  ? `Bill No. ${selectedBill.bill_number} • `
+                  : ""}
+                Visit Date:{" "}
+                {activeVisitForDocs.visit_date
+                  ? new Date(activeVisitForDocs.visit_date).toLocaleDateString(
+                      "en-IN"
+                    )
+                  : "—"}
+                {" • "}Max 10 MB (PDF, JPG, PNG, WebP, DOC, DOCX, XLS, XLSX)
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={closeVisitDocsModal}
+              disabled={uploadingVisitDoc || updatingVisitDoc}
+              className="text-gray-400 hover:text-gray-600 cursor-pointer"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+
+          <div className="overflow-y-auto grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            {/* LEFT: Attached Visit Documents */}
+            <div className="lg:col-span-7 p-4 rounded-xl bg-gray-50/70 border border-gray-200">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-gray-600 mb-3">
+                Attached Files ({visitDocs.length})
+              </h4>
+
+              {loadingVisitDocs ? (
+                <div className="py-10 flex items-center justify-center gap-2 text-xs text-gray-500">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>Loading visit documents...</span>
+                </div>
+              ) : visitDocs.length === 0 ? (
+                <div className="py-10 text-center text-xs text-gray-500 border border-dashed border-gray-300 rounded-lg bg-white">
+                  No documents attached to this visit yet.
+                </div>
+              ) : (
+                <ul className="space-y-2 max-h-96 overflow-y-auto pr-1">
+                  {visitDocs.map((doc) => {
+                    const docId = doc.id ?? doc.document_id;
+                    const sizeText = formatFileSize(doc.file_size);
+                    return (
+                      <li
+                        key={docId}
+                        className="p-3 rounded-lg border border-gray-200 bg-white flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 hover:border-sentinel-orange/50 transition"
+                      >
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <FileText className="h-4 w-4 text-sentinel-orange shrink-0 mt-0.5" />
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-sentinel-dark truncate">
+                              {doc.document_name ||
+                                doc.original_file_name ||
+                                `Document #${docId}`}
+                            </div>
+                            <div className="text-[11px] text-gray-400">
+                              {[
+                                doc.document_date
+                                  ? new Date(
+                                      doc.document_date
+                                    ).toLocaleDateString("en-IN")
+                                  : "",
+                                sizeText,
+                                doc.uploaded_by_name
+                                  ? `By ${doc.uploaded_by_name}`
+                                  : "",
+                              ]
+                                .filter(Boolean)
+                                .join(" • ") || "Stored in AWS S3"}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => openEditVisitDocModal(doc)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-xs font-medium text-sentinel-dark cursor-pointer"
+                          >
+                            <Pencil className="h-3 w-3 text-sentinel-orange" />
+                            <span>Edit</span>
+                          </button>
+
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openHistoryModal(
+                                  "visit-document",
+                                  docId,
+                                  doc.document_name ||
+                                    doc.original_file_name ||
+                                    `Visit Document #${docId}`
+                                )
+                              }
+                              title="View Visit Document History"
+                              className="inline-flex items-center justify-center p-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-sentinel-dark cursor-pointer"
+                            >
+                              <History className="h-3.5 w-3.5 text-sentinel-orange" />
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => handleViewVisitDoc(doc)}
+                            disabled={openingVisitDocId === docId}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sentinel-dark text-white text-xs font-medium hover:bg-gray-800 disabled:opacity-50 cursor-pointer"
+                          >
+                            <span>
+                              {openingVisitDocId === docId
+                                ? "Opening..."
+                                : "View"}
+                            </span>
+                            <ExternalLink className="h-3.5 w-3.5" />
+                          </button>
+
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteVisitDoc(doc)}
+                              disabled={
+                                deletingKey === `visit-document-${docId}`
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-medium text-red-700 disabled:opacity-50 cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              <span>Delete</span>
+                            </button>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+
+            {/* RIGHT: Upload Visit Document Form */}
+            <div className="lg:col-span-5 space-y-3">
+              <form
+                onSubmit={handleUploadVisitDoc}
+                className="p-4 rounded-xl bg-gray-50 border border-dashed border-gray-300 space-y-3"
+              >
+                <div className="text-xs font-bold text-sentinel-dark">
+                  Upload Visit Proof / Document
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-gray-700 mb-1">
+                    Document Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={visitDocName}
+                    onChange={(e) => setVisitDocName(e.target.value)}
+                    placeholder="e.g. Visit proof / Acknowledgement"
+                    className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-gray-700 mb-1">
+                    Document Date *
+                  </label>
+                  <input
+                    type="date"
+                    max={todayDate}
+                    required
+                    value={visitDocDate}
+                    onChange={(e) => setVisitDocDate(e.target.value)}
+                    className="w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-xs focus:border-sentinel-orange focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-gray-700 mb-1">
+                    Select File (max 10 MB) *
+                  </label>
+                  <input
+                    id="bills-visit-s3-doc-input"
+                    type="file"
+                    required
+                    accept={VISIT_DOC_ACCEPT}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0] || null;
+                      setVisitDocError("");
+                      if (file) {
+                        const fileErr = validateVisitDocFile(file);
+                        if (fileErr) {
+                          setVisitDocError(fileErr);
+                          setVisitDocFile(null);
+                          e.target.value = "";
+                          return;
+                        }
+                        if (!visitDocName) {
+                          setVisitDocName(file.name.replace(/\.[^/.]+$/, ""));
+                        }
+                      }
+                      setVisitDocFile(file);
+                    }}
+                    className="block w-full text-xs text-gray-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sentinel-dark file:text-white hover:file:bg-gray-800 cursor-pointer"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={
+                    !visitDocFile ||
+                    !visitDocName.trim() ||
+                    !visitDocDate ||
+                    uploadingVisitDoc
+                  }
+                  className="w-full py-2.5 px-4 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                >
+                  {uploadingVisitDoc ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <span>Uploading to AWS S3...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Upload className="h-4 w-4" />
+                      <span>Upload Visit Document</span>
+                    </>
+                  )}
+                </button>
+              </form>
+
+              {visitDocSuccess && (
+                <div className="p-3 rounded-lg bg-green-50 border border-green-300 flex items-center gap-2 text-xs text-green-800">
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  <span>{visitDocSuccess}</span>
+                </div>
+              )}
+
+              {visitDocError && (
+                <div className="p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                  <span>{visitDocError}</span>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  // ==================== EDIT VISIT DOCUMENT SUB-MODAL ====================
+  const renderEditVisitDocModal = () => {
+    if (!editingVisitDoc) return null;
+
+    return (
+      <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-60">
+        <div className="bg-white rounded-xl border border-gray-200 shadow-lg max-w-md w-full p-6">
+          <div className="flex items-center justify-between border-b border-gray-200 pb-3 mb-4">
+            <div>
+              <h3 className="text-base font-bold text-sentinel-dark">
+                Edit Visit Document
+              </h3>
+              <p className="text-[11px] text-gray-500 mt-0.5">
+                Update details or optionally replace the file (max 10 MB).
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setEditingVisitDoc(null)}
+              disabled={updatingVisitDoc}
+              className="text-gray-400 hover:text-gray-600 cursor-pointer"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+
+          {editVisitDocError && (
+            <div className="mb-4 p-3 rounded-lg bg-sentinel-danger/10 border border-sentinel-danger flex items-center gap-2 text-xs text-sentinel-danger">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{editVisitDocError}</span>
+            </div>
+          )}
+
+          <form onSubmit={handleUpdateVisitDoc} className="space-y-4">
+            <div>
+              <label className="block text-xs font-medium text-sentinel-dark mb-1">
+                Document Name *
+              </label>
+              <input
+                type="text"
+                required
+                value={editVisitDocForm.document_name}
+                onChange={(e) =>
+                  setEditVisitDocForm({
+                    ...editVisitDocForm,
+                    document_name: e.target.value,
+                  })
+                }
+                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-sentinel-dark mb-1">
+                Document Date *
+              </label>
+              <input
+                type="date"
+                max={todayDate}
+                required
+                value={editVisitDocForm.document_date}
+                onChange={(e) =>
+                  setEditVisitDocForm({
+                    ...editVisitDocForm,
+                    document_date: e.target.value,
+                  })
+                }
+                className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-sentinel-dark mb-1">
+                Replace File (Optional)
+              </label>
+              <input
+                type="file"
+                accept={VISIT_DOC_ACCEPT}
+                onChange={(e) => {
+                  const file = e.target.files?.[0] || null;
+                  setEditVisitDocError("");
+                  if (file) {
+                    const fileErr = validateVisitDocFile(file);
+                    if (fileErr) {
+                      setEditVisitDocError(fileErr);
+                      setEditVisitDocFile(null);
+                      e.target.value = "";
+                      return;
+                    }
+                  }
+                  setEditVisitDocFile(file);
+                }}
+                className="block w-full text-xs text-gray-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-sentinel-dark file:text-white hover:file:bg-gray-800 cursor-pointer"
+              />
+              <p className="text-[11px] text-gray-400 mt-1">
+                Leave empty to keep the existing S3 file unchanged.
+              </p>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingVisitDoc(null)}
+                disabled={updatingVisitDoc}
+                className="px-4 py-2 rounded-lg border border-gray-300 text-xs font-medium text-gray-700 hover:bg-gray-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={updatingVisitDoc}
+                className="px-4 py-2 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+              >
+                {updatingVisitDoc ? "Updating..." : "Save Changes"}
               </button>
             </div>
           </form>
@@ -1900,6 +2620,7 @@ export default function Bills() {
                       <tr className="bg-gray-50 border-b border-gray-200 text-[11px] uppercase text-gray-500">
                         <th className="py-2.5 px-3.5">Visit Date</th>
                         <th className="py-2.5 px-3.5">Visitor Name</th>
+                        <th className="py-2.5 px-3.5">Met With</th>
                         <th className="py-2.5 px-3.5">Remarks</th>
                         <th className="py-2.5 px-3.5">Last Updated</th>
                         <th className="py-2.5 px-3.5 text-right">Action</th>
@@ -1916,8 +2637,47 @@ export default function Bills() {
                           <td className="py-2.5 px-3.5 font-semibold text-sentinel-dark whitespace-nowrap">
                             {visit.visitor_person_name}
                           </td>
+                          <td className="py-2.5 px-3.5">
+                            {visit.meet_with ||
+                            visit.designation ||
+                            visit.contact_number ? (
+                              <div className="space-y-0.5">
+                                {visit.meet_with && (
+                                  <div className="font-medium text-sentinel-dark">
+                                    {visit.meet_with}
+                                  </div>
+                                )}
+                                {visit.designation && (
+                                  <div className="text-[11px] text-gray-500">
+                                    {visit.designation}
+                                  </div>
+                                )}
+                                {visit.contact_number && (
+                                  <div className="text-[11px] font-mono text-gray-600">
+                                    {visit.contact_number}
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-gray-400">—</span>
+                            )}
+                          </td>
                           <td className="py-2.5 px-3.5 text-gray-600 max-w-md whitespace-pre-wrap">
-                            {visit.remarks || "—"}
+                            {visit.remarks || visit.remarks_2 ? (
+                              <div className="space-y-1">
+                                {visit.remarks && <div>{visit.remarks}</div>}
+                                {visit.remarks_2 && (
+                                  <div className="text-[11px] text-gray-500 border-t border-gray-100 pt-1">
+                                    <span className="font-semibold text-gray-600">
+                                      Remarks 2:{" "}
+                                    </span>
+                                    {visit.remarks_2}
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              "—"
+                            )}
                           </td>
                           <td className="py-2.5 px-3.5 text-[11px] text-gray-400 whitespace-nowrap">
                             {visit.updated_at
@@ -1934,6 +2694,15 @@ export default function Bills() {
                             >
                               <Pencil className="h-3 w-3 text-sentinel-orange" />
                               <span>Edit</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openVisitDocsModal(visit)}
+                              title="Visit Documents"
+                              className="ml-1.5 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-gray-300 bg-white hover:bg-gray-100 text-[11px] font-semibold text-sentinel-dark transition cursor-pointer"
+                            >
+                              <Paperclip className="h-3 w-3 text-sentinel-orange" />
+                              <span>Docs</span>
                             </button>
                             {isAdmin && (
                               <button
@@ -2390,7 +3159,7 @@ export default function Bills() {
         {/* ADD / EDIT VISIT MODAL */}
         {showVisitModal && (
           <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-            <div className="bg-white rounded-xl border border-gray-200 shadow-lg max-w-md w-full p-6">
+            <div className="bg-white rounded-xl border border-gray-200 shadow-lg max-w-lg w-full p-6 max-h-[90vh] overflow-y-auto">
               <div className="flex items-center justify-between border-b border-gray-200 pb-3 mb-4">
                 <div>
                   <h3 className="text-base font-bold text-sentinel-dark">
@@ -2420,23 +3189,101 @@ export default function Bills() {
               )}
 
               <form onSubmit={handleSaveVisit} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-medium text-sentinel-dark">
-                    Visitor Name *
-                  </label>
-                  <div className="mt-1 relative">
-                    <User className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-sentinel-dark">
+                      Visitor Name *
+                    </label>
+                    <div className="mt-1 relative">
+                      <User className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                      <input
+                        type="text"
+                        required
+                        value={visitForm.visitor_person_name}
+                        onChange={(e) =>
+                          setVisitForm({
+                            ...visitForm,
+                            visitor_person_name: e.target.value,
+                          })
+                        }
+                        placeholder="e.g. Rahul Sharma"
+                        className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-sentinel-dark">
+                      Visit Date *
+                    </label>
+                    <div className="mt-1 relative">
+                      <Calendar className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                      <input
+                        type="date"
+                        max={todayDate}
+                        required
+                        value={visitForm.visit_date}
+                        onChange={(e) =>
+                          setVisitForm({ ...visitForm, visit_date: e.target.value })
+                        }
+                        className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-sentinel-dark">
+                      Meet With (Optional)
+                    </label>
+                    <div className="mt-1 relative">
+                      <User className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                      <input
+                        type="text"
+                        value={visitForm.meet_with}
+                        onChange={(e) =>
+                          setVisitForm({ ...visitForm, meet_with: e.target.value })
+                        }
+                        placeholder="e.g. Amit Kumar"
+                        className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-sentinel-dark">
+                      Designation (Optional)
+                    </label>
                     <input
                       type="text"
-                      required
-                      value={visitForm.visitor_person_name}
+                      value={visitForm.designation}
+                      onChange={(e) =>
+                        setVisitForm({ ...visitForm, designation: e.target.value })
+                      }
+                      placeholder="e.g. General Manager"
+                      className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-sentinel-dark">
+                    Contact Number (Optional)
+                  </label>
+                  <div className="mt-1 relative">
+                    <Phone className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                    <input
+                      type="tel"
+                      maxLength={20}
+                      value={visitForm.contact_number}
                       onChange={(e) =>
                         setVisitForm({
                           ...visitForm,
-                          visitor_person_name: e.target.value,
+                          contact_number: e.target.value,
                         })
                       }
-                      placeholder="e.g. Rahul Sharma"
+                      placeholder="e.g. 9876543210"
                       className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
                     />
                   </div>
@@ -2444,34 +3291,30 @@ export default function Bills() {
 
                 <div>
                   <label className="block text-xs font-medium text-sentinel-dark">
-                    Visit Date *
-                  </label>
-                  <div className="mt-1 relative">
-                    <Calendar className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
-                    <input
-                      type="date"
-                      max={todayDate}
-                      required
-                      value={visitForm.visit_date}
-                      onChange={(e) =>
-                        setVisitForm({ ...visitForm, visit_date: e.target.value })
-                      }
-                      className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-sentinel-dark">
-                    Visit Remarks
+                    Visit Remarks (Optional)
                   </label>
                   <textarea
-                    rows={3}
+                    rows={2}
                     value={visitForm.remarks}
                     onChange={(e) =>
                       setVisitForm({ ...visitForm, remarks: e.target.value })
                     }
-                    placeholder="e.g. Met accounts officer regarding pending payment; promised release next week."
+                    placeholder="e.g. Met accounts officer regarding pending payment."
+                    className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-sentinel-dark">
+                    Additional Remarks (Optional)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={visitForm.remarks_2}
+                    onChange={(e) =>
+                      setVisitForm({ ...visitForm, remarks_2: e.target.value })
+                    }
+                    placeholder="e.g. Follow-up meeting required next week."
                     className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
                   />
                 </div>
@@ -2604,6 +3447,8 @@ export default function Bills() {
           </div>
         )}
 
+        {renderVisitDocsModal()}
+        {renderEditVisitDocModal()}
         {renderEditBillModal()}
 
         <RecordHistoryModal

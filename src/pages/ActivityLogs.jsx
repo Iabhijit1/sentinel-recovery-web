@@ -29,7 +29,7 @@ const formatEntityTypeLabel = (type) => {
     .replace(/[-_]/g, " ")
     .replace(/\b\w/g, (c) => c.toUpperCase());
 };
-const ACTIONS = ["UPDATE", "RECOVER", "DELETE", "CREATE"];
+const ACTIONS = ["UPDATE", "RECOVER", "DELETE"];
 const PAGE_LIMIT_OPTIONS = [10, 20, 50, 100];
 
 const CURRENCY_FIELDS = new Set(["amount", "received", "pending"]);
