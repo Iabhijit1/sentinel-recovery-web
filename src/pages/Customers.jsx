@@ -319,7 +319,11 @@ export default function Customers() {
   const [visitForm, setVisitForm] = useState({
     visitor_person_name: "",
     visit_date: todayDate,
+    meet_with: "",
+    designation: "",
+    contact_number: "",
     remarks: "",
+    remarks_2: "",
   });
   const [savingVisit, setSavingVisit] = useState(false);
   const [visitModalError, setVisitModalError] = useState("");
@@ -1401,7 +1405,11 @@ export default function Customers() {
     setVisitForm({
       visitor_person_name: "",
       visit_date: todayDate,
+      meet_with: "",
+      designation: "",
+      contact_number: "",
       remarks: "",
+      remarks_2: "",
     });
     setShowVisitModal(true);
   };
@@ -1412,7 +1420,11 @@ export default function Customers() {
     setVisitForm({
       visitor_person_name: visit.visitor_person_name || "",
       visit_date: toDateInputValue(visit.visit_date),
+      meet_with: visit.meet_with || "",
+      designation: visit.designation || "",
+      contact_number: visit.contact_number || "",
       remarks: visit.remarks || "",
+      remarks_2: visit.remarks_2 || "",
     });
     setShowVisitModal(true);
   };
@@ -1434,7 +1446,11 @@ export default function Customers() {
 
     const billId = getBillId(selectedBill);
     const trimmedName = visitForm.visitor_person_name.trim();
+    const trimmedMeetWith = visitForm.meet_with.trim();
+    const trimmedDesignation = visitForm.designation.trim();
+    const trimmedContact = visitForm.contact_number.trim();
     const trimmedRemarks = visitForm.remarks.trim();
+    const trimmedRemarks2 = visitForm.remarks_2.trim();
 
     if (!trimmedName) {
       setVisitModalError("Visitor Name is required.");
@@ -1454,7 +1470,11 @@ export default function Customers() {
         const payload = {};
         const originalName = (editingVisit.visitor_person_name || "").trim();
         const originalDate = toDateInputValue(editingVisit.visit_date);
+        const originalMeetWith = (editingVisit.meet_with || "").trim();
+        const originalDesignation = (editingVisit.designation || "").trim();
+        const originalContact = (editingVisit.contact_number || "").trim();
         const originalRemarks = (editingVisit.remarks || "").trim();
+        const originalRemarks2 = (editingVisit.remarks_2 || "").trim();
 
         if (trimmedName !== originalName) {
           payload.visitor_person_name = trimmedName;
@@ -1462,8 +1482,20 @@ export default function Customers() {
         if (visitForm.visit_date !== originalDate) {
           payload.visit_date = visitForm.visit_date;
         }
+        if (trimmedMeetWith !== originalMeetWith) {
+          payload.meet_with = trimmedMeetWith || null;
+        }
+        if (trimmedDesignation !== originalDesignation) {
+          payload.designation = trimmedDesignation || null;
+        }
+        if (trimmedContact !== originalContact) {
+          payload.contact_number = trimmedContact || null;
+        }
         if (trimmedRemarks !== originalRemarks) {
           payload.remarks = trimmedRemarks || null;
+        }
+        if (trimmedRemarks2 !== originalRemarks2) {
+          payload.remarks_2 = trimmedRemarks2 || null;
         }
 
         if (Object.keys(payload).length === 0) {
@@ -1480,9 +1512,11 @@ export default function Customers() {
           visitor_person_name: trimmedName,
           visit_date: visitForm.visit_date,
         };
-        if (trimmedRemarks) {
-          payload.remarks = trimmedRemarks;
-        }
+        if (trimmedMeetWith) payload.meet_with = trimmedMeetWith;
+        if (trimmedDesignation) payload.designation = trimmedDesignation;
+        if (trimmedContact) payload.contact_number = trimmedContact;
+        if (trimmedRemarks) payload.remarks = trimmedRemarks;
+        if (trimmedRemarks2) payload.remarks_2 = trimmedRemarks2;
         res = await visitAPI.create(billId, payload);
       }
 
@@ -3435,6 +3469,7 @@ export default function Customers() {
                       <tr className="bg-gray-50 border-b border-gray-200 text-[11px] uppercase text-gray-500">
                         <th className="py-2.5 px-3.5">Visit Date</th>
                         <th className="py-2.5 px-3.5">Visitor Name</th>
+                        <th className="py-2.5 px-3.5">Met With</th>
                         <th className="py-2.5 px-3.5">Remarks</th>
                         <th className="py-2.5 px-3.5">Last Updated</th>
                         <th className="py-2.5 px-3.5 text-right">Action</th>
@@ -3451,8 +3486,47 @@ export default function Customers() {
                           <td className="py-2.5 px-3.5 font-semibold text-sentinel-dark whitespace-nowrap">
                             {visit.visitor_person_name}
                           </td>
+                          <td className="py-2.5 px-3.5">
+                            {visit.meet_with ||
+                            visit.designation ||
+                            visit.contact_number ? (
+                              <div className="space-y-0.5">
+                                {visit.meet_with && (
+                                  <div className="font-medium text-sentinel-dark">
+                                    {visit.meet_with}
+                                  </div>
+                                )}
+                                {visit.designation && (
+                                  <div className="text-[11px] text-gray-500">
+                                    {visit.designation}
+                                  </div>
+                                )}
+                                {visit.contact_number && (
+                                  <div className="text-[11px] font-mono text-gray-600">
+                                    {visit.contact_number}
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-gray-400">—</span>
+                            )}
+                          </td>
                           <td className="py-2.5 px-3.5 text-gray-600 max-w-md whitespace-pre-wrap">
-                            {visit.remarks || "—"}
+                            {visit.remarks || visit.remarks_2 ? (
+                              <div className="space-y-1">
+                                {visit.remarks && <div>{visit.remarks}</div>}
+                                {visit.remarks_2 && (
+                                  <div className="text-[11px] text-gray-500 border-t border-gray-100 pt-1">
+                                    <span className="font-semibold text-gray-600">
+                                      Remarks 2:{" "}
+                                    </span>
+                                    {visit.remarks_2}
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              "—"
+                            )}
                           </td>
                           <td className="py-2.5 px-3.5 text-[11px] text-gray-400 whitespace-nowrap">
                             {visit.updated_at
@@ -3936,7 +4010,7 @@ export default function Customers() {
         {/* ADD / EDIT VISIT MODAL */}
         {showVisitModal && (
           <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-            <div className="bg-white rounded-xl border border-gray-200 shadow-lg max-w-md w-full p-6">
+            <div className="bg-white rounded-xl border border-gray-200 shadow-lg max-w-lg w-full p-6 max-h-[90vh] overflow-y-auto">
               <div className="flex items-center justify-between border-b border-gray-200 pb-3 mb-4">
                 <div>
                   <h3 className="text-base font-bold text-sentinel-dark">
@@ -3966,23 +4040,101 @@ export default function Customers() {
               )}
 
               <form onSubmit={handleSaveVisit} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-medium text-sentinel-dark">
-                    Visitor Name *
-                  </label>
-                  <div className="mt-1 relative">
-                    <User className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-sentinel-dark">
+                      Visitor Name *
+                    </label>
+                    <div className="mt-1 relative">
+                      <User className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                      <input
+                        type="text"
+                        required
+                        value={visitForm.visitor_person_name}
+                        onChange={(e) =>
+                          setVisitForm({
+                            ...visitForm,
+                            visitor_person_name: e.target.value,
+                          })
+                        }
+                        placeholder="e.g. Rahul Sharma"
+                        className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-sentinel-dark">
+                      Visit Date *
+                    </label>
+                    <div className="mt-1 relative">
+                      <Calendar className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                      <input
+                        type="date"
+                        max={todayDate}
+                        required
+                        value={visitForm.visit_date}
+                        onChange={(e) =>
+                          setVisitForm({ ...visitForm, visit_date: e.target.value })
+                        }
+                        className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-sentinel-dark">
+                      Meet With (Optional)
+                    </label>
+                    <div className="mt-1 relative">
+                      <User className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                      <input
+                        type="text"
+                        value={visitForm.meet_with}
+                        onChange={(e) =>
+                          setVisitForm({ ...visitForm, meet_with: e.target.value })
+                        }
+                        placeholder="e.g. Amit Kumar"
+                        className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-sentinel-dark">
+                      Designation (Optional)
+                    </label>
                     <input
                       type="text"
-                      required
-                      value={visitForm.visitor_person_name}
+                      value={visitForm.designation}
+                      onChange={(e) =>
+                        setVisitForm({ ...visitForm, designation: e.target.value })
+                      }
+                      placeholder="e.g. General Manager"
+                      className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-sentinel-dark">
+                    Contact Number (Optional)
+                  </label>
+                  <div className="mt-1 relative">
+                    <Phone className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
+                    <input
+                      type="tel"
+                      maxLength={20}
+                      value={visitForm.contact_number}
                       onChange={(e) =>
                         setVisitForm({
                           ...visitForm,
-                          visitor_person_name: e.target.value,
+                          contact_number: e.target.value,
                         })
                       }
-                      placeholder="e.g. Rahul Sharma"
+                      placeholder="e.g. 9876543210"
                       className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
                     />
                   </div>
@@ -3990,34 +4142,30 @@ export default function Customers() {
 
                 <div>
                   <label className="block text-xs font-medium text-sentinel-dark">
-                    Visit Date *
-                  </label>
-                  <div className="mt-1 relative">
-                    <Calendar className="h-4 w-4 text-gray-400 absolute left-3 top-2.5" />
-                    <input
-                      type="date"
-                      max={todayDate}
-                      required
-                      value={visitForm.visit_date}
-                      onChange={(e) =>
-                        setVisitForm({ ...visitForm, visit_date: e.target.value })
-                      }
-                      className="pl-9 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-sentinel-dark">
-                    Visit Remarks
+                    Visit Remarks (Optional)
                   </label>
                   <textarea
-                    rows={3}
+                    rows={2}
                     value={visitForm.remarks}
                     onChange={(e) =>
                       setVisitForm({ ...visitForm, remarks: e.target.value })
                     }
-                    placeholder="e.g. Met accounts officer regarding pending payment; promised release next week."
+                    placeholder="e.g. Met accounts officer regarding pending payment."
+                    className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-sentinel-dark">
+                    Additional Remarks (Optional)
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={visitForm.remarks_2}
+                    onChange={(e) =>
+                      setVisitForm({ ...visitForm, remarks_2: e.target.value })
+                    }
+                    placeholder="e.g. Follow-up meeting required next week."
                     className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-sentinel-orange focus:outline-none"
                   />
                 </div>
