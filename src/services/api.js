@@ -91,6 +91,7 @@ export const paymentAPI = {
 
 // ==================== 4B. UNVERIFIED PAYMENT APIs ====================
 export const unverifiedPaymentAPI = {
+  listAll: (params = {}) => api.get("/unverified-payments/", { params }),
   create: (customerId, data) =>
     api.post(`/unverified-payments/customer/${customerId}`, data),
   listByCustomer: (customerId) =>

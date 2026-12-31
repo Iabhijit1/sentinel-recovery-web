@@ -212,6 +212,28 @@ export default function UnverifiedPayments() {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
+  // Load all unverified payments by default (no customer selected)
+  const loadAllUnverifiedPayments = async () => {
+    setLoadingPayments(true);
+    setPageError("");
+    try {
+      const res = await unverifiedPaymentAPI.listAll();
+      const list = res.data?.payments || res.data?.data || [];
+      setPayments(Array.isArray(list) ? list : []);
+    } catch (err) {
+      setPageError(
+        err.response?.data?.message || "Failed to load unverified payments."
+      );
+      setPayments([]);
+    } finally {
+      setLoadingPayments(false);
+    }
+  };
+
+  useEffect(() => {
+    loadAllUnverifiedPayments();
+  }, []);
+
   // Load unverified payments for a customer
   const loadUnverifiedPayments = async (customerId) => {
     if (!customerId) return;
@@ -230,6 +252,14 @@ export default function UnverifiedPayments() {
     }
   };
 
+  const refreshCurrentPayments = async () => {
+    if (selectedCustomer) {
+      await loadUnverifiedPayments(selectedCustomer.id);
+    } else {
+      await loadAllUnverifiedPayments();
+    }
+  };
+
   const handleSelectCustomer = (customer) => {
     setSelectedCustomer(customer);
     setCustomerSearchTerm(formatCustomerLabel(customer));
@@ -242,10 +272,10 @@ export default function UnverifiedPayments() {
   const handleClearCustomer = () => {
     setSelectedCustomer(null);
     setCustomerSearchTerm("");
-    setPayments([]);
     setPageError("");
     setSuccessMsg("");
-    setCustomerDropdownOpen(true);
+    setCustomerDropdownOpen(false);
+    loadAllUnverifiedPayments();
   };
 
   // ==================== ADD / EDIT UNVERIFIED PAYMENT ====================
@@ -280,7 +310,11 @@ export default function UnverifiedPayments() {
       payment_reference_id: payment.payment_reference_id || "",
       remarks: payment.remarks || "",
     });
-    setEditCustomerTerm(selectedCustomer ? formatCustomerLabel(selectedCustomer) : "");
+    setEditCustomerTerm(
+      selectedCustomer
+        ? formatCustomerLabel(selectedCustomer)
+        : payment.customer_name || `Customer #${payment.customer_id}`
+    );
     setEditCustomerOpen(false);
     setShowPaymentModal(true);
   };
@@ -341,7 +375,7 @@ export default function UnverifiedPayments() {
 
       setShowPaymentModal(false);
       setEditingPayment(null);
-      await loadUnverifiedPayments(selectedCustomer.id);
+      await refreshCurrentPayments();
     } catch (err) {
       setPaymentModalError(
         err.response?.data?.message || "Unable to save unverified payment."
@@ -368,7 +402,7 @@ export default function UnverifiedPayments() {
       setSuccessMsg(
         res.data?.message || "Unverified payment permanently deleted."
       );
-      await loadUnverifiedPayments(selectedCustomer.id);
+      await refreshCurrentPayments();
     } catch (err) {
       setPageError(
         err.response?.data?.message || "Unable to delete unverified payment."
@@ -549,15 +583,13 @@ export default function UnverifiedPayments() {
 
       setMigratingPayment(null);
       setAllocations([]);
-      await loadUnverifiedPayments(selectedCustomer.id);
+      await refreshCurrentPayments();
     } catch (err) {
       setMigrateError(
         err.response?.data?.message ||
           "Migration failed. Please check the bill balances and try again."
       );
-      if (selectedCustomer) {
-        await loadUnverifiedPayments(selectedCustomer.id);
-      }
+      await refreshCurrentPayments();
     } finally {
       setMigrating(false);
     }
@@ -700,30 +732,21 @@ export default function UnverifiedPayments() {
         </div>
 
         {/* Summary Badge */}
-        {selectedCustomer && (
-          <div className="flex items-center gap-3 self-start lg:self-end">
-            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2">
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-800">
-                Unverified Total ({payments.length})
-              </div>
-              <div className="text-sm font-bold font-mono text-amber-900">
-                {formatCurrency(totalUnverifiedAmount)}
-              </div>
+        <div className="flex items-center gap-3 self-start lg:self-end">
+          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-800">
+              Unverified Total ({payments.length})
+            </div>
+            <div className="text-sm font-bold font-mono text-amber-900">
+              {formatCurrency(totalUnverifiedAmount)}
             </div>
           </div>
-        )}
+        </div>
       </div>
 
       {/* Unverified Payments Table */}
       <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
-        {!selectedCustomer ? (
-          <div className="p-10 text-center space-y-2">
-            <CreditCard className="h-8 w-8 text-gray-300 mx-auto" />
-            <p className="text-sm font-medium text-gray-600">
-              Select a customer above to view or add unverified payments.
-            </p>
-          </div>
-        ) : loadingPayments ? (
+        {loadingPayments ? (
           <div className="p-8 flex items-center justify-center gap-2 text-xs text-gray-500">
             <Loader2 className="h-4 w-4 animate-spin" />
             <span>Loading unverified payments...</span>
@@ -731,20 +754,27 @@ export default function UnverifiedPayments() {
         ) : payments.length === 0 ? (
           <div className="p-10 text-center space-y-3">
             <p className="text-sm text-gray-500">
-              No unverified payments found for{" "}
-              <strong className="text-sentinel-dark">
-                {selectedCustomer.customer_name}
-              </strong>
+              No unverified payments found
+              {selectedCustomer && (
+                <>
+                  {" "}for{" "}
+                  <strong className="text-sentinel-dark">
+                    {selectedCustomer.customer_name}
+                  </strong>
+                </>
+              )}
               .
             </p>
-            <button
-              type="button"
-              onClick={openAddModal}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold cursor-pointer"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Add Unverified Payment</span>
-            </button>
+            {selectedCustomer && (
+              <button
+                type="button"
+                onClick={openAddModal}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-sentinel-orange hover:bg-sentinel-orange-hover text-white text-xs font-semibold cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Add Unverified Payment</span>
+              </button>
+            )}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -752,6 +782,7 @@ export default function UnverifiedPayments() {
               <thead>
                 <tr className="bg-gray-50 border-b border-gray-200 text-[11px] uppercase text-gray-500">
                   <th className="py-3 px-4">Payment Date</th>
+                  <th className="py-3 px-4">Customer</th>
                   <th className="py-3 px-4 text-right">Amount</th>
                   <th className="py-3 px-4">Mode</th>
                   <th className="py-3 px-4">Bank</th>
@@ -767,6 +798,11 @@ export default function UnverifiedPayments() {
                       {p.payment_date
                         ? new Date(p.payment_date).toLocaleDateString("en-IN")
                         : "—"}
+                    </td>
+                    <td className="py-3 px-4 font-semibold text-sentinel-dark">
+                      {p.customer_name ||
+                        selectedCustomer?.customer_name ||
+                        `Customer #${p.customer_id}`}
                     </td>
                     <td className="py-3 px-4 text-right font-mono font-semibold text-amber-800 whitespace-nowrap">
                       {formatCurrency(p.amount)}
@@ -841,7 +877,7 @@ export default function UnverifiedPayments() {
                     : "Add Unverified Payment"}
                 </h3>
                 <p className="text-[11px] text-gray-500 mt-0.5">
-                  Customer: {selectedCustomer?.customer_name}
+                  Customer: {selectedCustomer?.customer_name || editingPayment?.customer_name || `Customer #${editingPayment?.customer_id}`}
                 </p>
               </div>
               <button
@@ -1085,7 +1121,7 @@ export default function UnverifiedPayments() {
                   <span>Migrate Payment to Bill(s)</span>
                 </h3>
                 <p className="text-[11px] text-gray-500 mt-0.5">
-                  {selectedCustomer?.customer_name} • Available:{" "}
+                  {selectedCustomer?.customer_name || migratingPayment?.customer_name || `Customer #${migratingPayment?.customer_id}`} • Available:{" "}
                   <strong className="font-mono text-sentinel-dark">
                     {formatCurrency(migratingTotal)}
                   </strong>{" "}
@@ -1125,7 +1161,7 @@ export default function UnverifiedPayments() {
                       if (e.key === "Enter") {
                         e.preventDefault();
                         searchCustomerBills(
-                          migratingPayment.customer_id || selectedCustomer.id,
+                          migratingPayment.customer_id || selectedCustomer?.id,
                           billSearchQuery
                         );
                       }
@@ -1138,7 +1174,7 @@ export default function UnverifiedPayments() {
                   type="button"
                   onClick={() =>
                     searchCustomerBills(
-                      migratingPayment.customer_id || selectedCustomer.id,
+                      migratingPayment.customer_id || selectedCustomer?.id,
                       billSearchQuery
                     )
                   }
