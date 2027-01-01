@@ -39,6 +39,7 @@ import {
   billAPI,
   documentAPI,
   paymentAPI,
+  unverifiedPaymentAPI,
   visitAPI,
   visitDocumentAPI,
   adminRecordAPI,
@@ -267,6 +268,8 @@ export default function Customers() {
   const [selectedBill, setSelectedBill] = useState(null);
   const [activeBillTab, setActiveBillTab] = useState("payments");
   const [loadingCustomerBills, setLoadingCustomerBills] = useState(false);
+  const [customerUnverifiedPayments, setCustomerUnverifiedPayments] = useState([]);
+  const [loadingCustomerUnverified, setLoadingCustomerUnverified] = useState(false);
   const [detailSuccessMsg, setDetailSuccessMsg] = useState("");
 
   // Create Bill (Optional) Modal State (no received field)
@@ -458,10 +461,7 @@ export default function Customers() {
 
       const res = await customerAPI.search(params);
       const list = res.data.customers || [];
-      const sortedCustomers = [...list].sort(
-        (a, b) => Number(a.id) - Number(b.id)
-      );
-      setCustomers(sortedCustomers);
+      setCustomers(list);
 
       const apiPag = res.data.pagination || {};
       const total = Number(apiPag.total ?? list.length);
@@ -1000,6 +1000,18 @@ export default function Customers() {
     }
   };
 
+  const loadCustomerUnverifiedPayments = async (customerId) => {
+    setLoadingCustomerUnverified(true);
+    try {
+      const res = await unverifiedPaymentAPI.listByCustomer(customerId);
+      setCustomerUnverifiedPayments(res.data?.payments || []);
+    } catch {
+      setCustomerUnverifiedPayments([]);
+    } finally {
+      setLoadingCustomerUnverified(false);
+    }
+  };
+
   const handleViewCustomer = async (customer) => {
     setViewingCustomer(customer);
     setCustomerBills([]);
@@ -1017,9 +1029,13 @@ export default function Customers() {
     setVisitError("");
     setVisitSuccess("");
     setDetailSuccessMsg("");
+    setCustomerUnverifiedPayments([]);
     scrollToTop();
 
-    await loadCustomerBills(customer.id, "bill_date", 1, customerBillsLimit);
+    await Promise.all([
+      loadCustomerBills(customer.id, "bill_date", 1, customerBillsLimit),
+      loadCustomerUnverifiedPayments(customer.id),
+    ]);
   };
 
   const handleCustomerBillsSortChange = (newSort) => {
@@ -1082,6 +1098,7 @@ export default function Customers() {
   const handleBackToCustomers = () => {
     setViewingCustomer(null);
     setCustomerBills([]);
+    setCustomerUnverifiedPayments([]);
     setCustomerBillsPagination({ total: 0, page: 1, totalPages: 1 });
     setCustomerBillsSortBy("bill_date");
     setSelectedBill(null);
@@ -4787,6 +4804,79 @@ export default function Customers() {
             )}
           </div>
         )}
+
+        {/* Customer Unverified Payments Table */}
+        <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-gray-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-gray-600">
+              Unverified Payments ({customerUnverifiedPayments.length})
+            </h2>
+            <button
+              type="button"
+              onClick={() => navigate("/unverified-payments")}
+              className="text-xs font-semibold text-sentinel-orange hover:underline self-start sm:self-auto cursor-pointer"
+            >
+              Manage / Migrate →
+            </button>
+          </div>
+
+          {loadingCustomerUnverified ? (
+            <div className="p-6 text-center text-xs text-gray-500">
+              Loading unverified payments...
+            </div>
+          ) : customerUnverifiedPayments.length === 0 ? (
+            <div className="p-6 text-center text-xs text-gray-500">
+              No unverified payments for this customer.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-gray-50 border-b border-gray-200 text-[11px] uppercase text-gray-500">
+                    <th className="py-3 px-4">Payment Date</th>
+                    <th className="py-3 px-4 text-right">Amount</th>
+                    <th className="py-3 px-4">Mode</th>
+                    <th className="py-3 px-4">Bank</th>
+                    <th className="py-3 px-4">Reference / UTR ID</th>
+                    <th className="py-3 px-4">Remarks</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-200">
+                  {customerUnverifiedPayments.map((p) => (
+                    <tr key={p.id} className="hover:bg-gray-50">
+                      <td className="py-3 px-4 whitespace-nowrap font-medium text-sentinel-dark">
+                        {p.payment_date
+                          ? new Date(p.payment_date).toLocaleDateString("en-IN")
+                          : "—"}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono font-semibold text-amber-800 whitespace-nowrap">
+                        {formatCurrency(p.amount)}
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        {p.payment_mode ? (
+                          <span className="px-2 py-0.5 rounded-full bg-gray-100 text-sentinel-dark text-[11px] font-medium">
+                            {p.payment_mode}
+                          </span>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                      <td className="py-3 px-4 text-gray-600">
+                        {p.bank_name || "—"}
+                      </td>
+                      <td className="py-3 px-4 font-mono text-gray-700 whitespace-nowrap">
+                        {p.payment_reference_id || "—"}
+                      </td>
+                      <td className="py-3 px-4 text-gray-600 max-w-xs truncate">
+                        {p.remarks || "—"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
 
         {/*CREATE BILL (OPTIONAL) MODAL*/}
         {showCreateBillModal && (
